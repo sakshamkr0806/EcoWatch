@@ -201,7 +201,7 @@ model parameter {
 
   units               unit              @relation(fields: [unitid], references: [id])
   /// One-to-many: Multiple WQI parameter configs can reference the same parameter
-  wqiparameterconfigs WQiParamaterConfig[] @relation("fk_parameter_wqiconfig")
+  wqiparameterconfigs WQIParameterConfig[] @relation("fk_parameter_wqiconfig")
   alertRules          alertRule[]
 }
 
@@ -301,7 +301,7 @@ model IndexMethodVersion {
   aqibreakpoints          aqibreakpoint[]          @relation("fk_method_aqi")
   indexcategorythresholds IndexCategoryThreshold[]
   indexresults            IndexResult[]
-  wqiparameterconfigs     WQiParamaterConfig[]     @relation("fk_wqi_method")
+  wqiparameterconfig      WQIParameterConfig[] @relation("fk_wqi_method")
 }
 
 model IndexCategoryThreshold {
@@ -445,7 +445,7 @@ model IndexResult {
 
   indexresultmeasurements IndexResultMeasurement[]
   alerts                  Alert[]
-  indexresultwqiconfigs   WQIParamaterConfigResult[]
+  indexresultwqiconfigs   WQIParameterConfigResult[]
 }
 
 /// Junction table for linking measurements to index results (for multi-parameter indices)
@@ -479,7 +479,7 @@ model MeasurementBatch {
 // WQI-SPECIFIC CONFIGURATIONS (Water Quality Index)
 // ============================================================================
 
-model WQiParamaterConfig {
+model WQIParameterConfig {
   id              String  @id @default(uuid())
   methodversionid String
   parameterid     String
@@ -489,17 +489,16 @@ model WQiParamaterConfig {
 
   methodversions IndexMethodVersion @relation("fk_wqi_method", fields: [methodversionid], references: [id])
   parameters     parameter          @relation("fk_parameter_wqiconfig", fields: [parameterid], references: [id])
-
-  indexresultwqiconfigs WQIParamaterConfigResult[]
+  indexresultconfigs WQIParameterConfigResult[] @relation("fk_parameter_config")
 }
 
 /// Junction table for linking WQI parameter configurations to IndexResults
-model WQIParamaterConfigResult {
+model WQIParameterConfigResult {
   configid      String
   indexresultid String
 
-  wqiparameterconfigs WQiParamaterConfig @relation(fields: [configid], references: [id])
-  indexresults        IndexResult        @relation(fields: [indexresultid], references: [id])
+  wqiparameterconfig WQIParameterConfig @relation(name: "fk_parameter_config", fields: [configid], references: [id])
+  indexresults       IndexResult         @relation(fields: [indexresultid], references: [id])
 
   @@id([configid, indexresultid])
 }
