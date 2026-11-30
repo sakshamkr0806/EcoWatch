@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // ============================================================================
@@ -240,10 +241,13 @@ model User {
 model oauthaccount {
   id                String   @id @default(uuid())
   userid            String
+  provider          String   @default("GOOGLE") @db.VarChar(32)
   provideraccountid String
   createdat         DateTime
 
   users User @relation(fields: [userid], references: [id], onDelete: Cascade)
+
+  @@unique([provider, provideraccountid])
 }
 
 /// Role definition table
