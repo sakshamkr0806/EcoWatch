@@ -13,6 +13,9 @@ const STATION_UNASSIGNED = '55555555-5555-4555-8555-555555555555';
 const STATION_INACTIVE = '66666666-6666-4666-8666-666666666666';
 const STATION_ENDED_ASSIGNMENT = '88888888-8888-4888-8888-888888888888';
 const PARAM_PM25 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const PARAM_PM10 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const PARAM_NO2 = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const PARAM_SO2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const PARAM_PH = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const PARAM_INACTIVE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const users = new Map([
@@ -28,6 +31,9 @@ const stations = new Map([
 ]);
 const parameters = [
   { id: PARAM_PM25, code: 'pm25', name: 'PM2.5', domain: 'AIR', isactive: true, units: { symbol: 'µg/m³' } },
+  { id: PARAM_PM10, code: 'pm10', name: 'PM10', domain: 'AIR', isactive: true, units: { symbol: 'µg/m³' } },
+  { id: PARAM_NO2, code: 'no2', name: 'NO2', domain: 'AIR', isactive: true, units: { symbol: 'µg/m³' } },
+  { id: PARAM_SO2, code: 'so2', name: 'SO2', domain: 'AIR', isactive: true, units: { symbol: 'µg/m³' } },
   { id: PARAM_PH, code: 'ph', name: 'pH', domain: 'WATER', isactive: true, units: { symbol: 'pH' } },
   { id: PARAM_INACTIVE, code: 'inactive_param', name: 'Inactive', domain: 'AIR', isactive: false, units: { symbol: 'x' } },
 ];
@@ -38,6 +44,7 @@ const assignments = [
 ];
 const records = [];
 let lastFindManyArgs;
+let lastGroupByArgs;
 let lastRecentArgs;
 let lastCreateArgs;
 let createError = null;
@@ -50,6 +57,66 @@ function hydrate(record) {
     parameters: parameters.find((parameter) => parameter.id === record.parameterid),
     indexresultmeasurements: record.indexresultmeasurements || [],
   };
+}
+
+function attachIndex(record, type, value, category, inputs = [record]) {
+  const result = {
+    value,
+    category,
+    methodversions: { indextype: type },
+    indexresultmeasurements: inputs.map((input) => ({
+      measurements: {
+        stationid: input.stationid,
+        measuredat: input.measuredat,
+        validationstatus: input.validationstatus,
+        parameters: { domain: parameters.find((parameter) => parameter.id === input.parameterid)?.domain },
+      },
+    })),
+  };
+  record.indexresultmeasurements = [{ indexresults: result }];
+}
+
+function matchesMeasurement(record, where) {
+  const station = stations.get(record.stationid);
+  const parameter = parameters.find((entry) => entry.id === record.parameterid);
+  const stationFilter = where.stationid;
+  const stationMatches = !stationFilter ||
+    (typeof stationFilter === 'string' && record.stationid === stationFilter) ||
+    (Array.isArray(stationFilter.in) && stationFilter.in.includes(record.stationid));
+  const orMatches = !where.OR || where.OR.some((condition) => (
+    condition.stationid === record.stationid &&
+    new Date(condition.measuredat).getTime() === new Date(record.measuredat).getTime()
+  ));
+  const measuredat = where.measuredat || {};
+  const assignmentFilter = where.stations?.is?.stationassignments?.some;
+  const assignmentMatches = !assignmentFilter || assignments.some((assignment) => (
+    assignment.userid === assignmentFilter.userid &&
+    assignment.endedat === assignmentFilter.endedat &&
+    assignment.stationid === record.stationid
+  ));
+  return Boolean(station) && stationMatches && orMatches && assignmentMatches &&
+    (!where.parameters?.is?.domain || parameter?.domain === where.parameters.is.domain) &&
+    (!where.validationstatus || record.validationstatus === where.validationstatus) &&
+    (!where.parameterid || record.parameterid === where.parameterid) &&
+    (!measuredat.gte || new Date(record.measuredat) >= new Date(measuredat.gte)) &&
+    (!measuredat.lte || new Date(record.measuredat) <= new Date(measuredat.lte)) &&
+    (!measuredat.equals || new Date(record.measuredat).getTime() === new Date(measuredat.equals).getTime()) &&
+    (!measuredat.in || measuredat.in.some((time) => new Date(record.measuredat).getTime() === new Date(time).getTime()));
+}
+
+function sortedMeasurements(rows, orderBy) {
+  return rows.sort((left, right) => {
+    for (const order of Array.isArray(orderBy) ? orderBy : [orderBy]) {
+      const [field, direction] = Object.entries(order)[0];
+      const leftValue = left[field];
+      const rightValue = right[field];
+      const difference = field === 'measuredat'
+        ? new Date(leftValue).getTime() - new Date(rightValue).getTime()
+        : String(leftValue).localeCompare(String(rightValue));
+      if (difference) return direction === 'desc' ? -difference : difference;
+    }
+    return 0;
+  });
 }
 
 const prismaMock = {
@@ -80,30 +147,27 @@ const prismaMock = {
       if (isRecentQuery) lastRecentArgs = args;
       else lastFindManyArgs = args;
       if (isRecentQuery && recentError) throw recentError;
-      const assignmentFilter = args.where.stations?.is?.stationassignments?.some;
-      return records.filter((record) => {
-        const station = stations.get(record.stationid);
-        const parameter = parameters.find((entry) => entry.id === record.parameterid);
-        return (!args.where.stationid || record.stationid === args.where.stationid) &&
-          (!args.where.parameters?.is?.domain || parameter?.domain === args.where.parameters.is.domain) &&
-          (!args.where.validationstatus || record.validationstatus === args.where.validationstatus) &&
-          (!args.where.parameterid || record.parameterid === args.where.parameterid) &&
-          (!args.where.measuredat?.gte || record.measuredat >= args.where.measuredat.gte) &&
-          (!args.where.measuredat?.lte || record.measuredat <= args.where.measuredat.lte) &&
-          (!assignmentFilter || assignments.some((assignment) =>
-            assignment.userid === assignmentFilter.userid &&
-            assignment.endedat === assignmentFilter.endedat &&
-            assignment.stationid === record.stationid
-          )) && Boolean(station);
-      }).sort((a, b) => {
-        const orderBy = args.orderBy || [{ measuredat: 'desc' }];
-        for (const order of Array.isArray(orderBy) ? orderBy : [orderBy]) {
-          const [field, direction] = Object.entries(order)[0];
-          const difference = new Date(a[field] || 0) - new Date(b[field] || 0);
-          if (difference) return direction === 'desc' ? -difference : difference;
+      let matches = sortedMeasurements(records.filter((record) => matchesMeasurement(record, args.where)), args.orderBy || [{ measuredat: 'desc' }]);
+      if (args.skip || args.take !== undefined) {
+        matches = matches.slice(args.skip || 0, args.take === undefined ? undefined : (args.skip || 0) + args.take);
+      }
+      return matches.map(hydrate);
+    },
+    async groupBy(args) {
+      lastGroupByArgs = args;
+      const matches = sortedMeasurements(records.filter((record) => matchesMeasurement(record, args.where)), args.orderBy || [{ measuredat: 'desc' }]);
+      if (args.by.includes('stationid')) {
+        const latestByStation = new Map();
+        for (const row of matches) {
+          const current = latestByStation.get(row.stationid);
+          if (!current || new Date(row.measuredat) > current) latestByStation.set(row.stationid, new Date(row.measuredat));
         }
-        return 0;
-      }).slice(args.skip || 0, (args.skip || 0) + args.take).map(hydrate);
+        return [...latestByStation.entries()].map(([stationid, measuredat]) => ({ stationid, _max: { measuredat } }));
+      }
+      const uniqueTimes = [...new Map(matches.map((row) => [new Date(row.measuredat).toISOString(), new Date(row.measuredat)])).values()];
+      return uniqueTimes
+        .slice(args.skip || 0, (args.skip || 0) + args.take)
+        .map((measuredat) => ({ measuredat }));
     },
   },
 };
@@ -228,13 +292,15 @@ async function run() {
   const forbiddenRead = await request(app).get(`/api/air/stations/${STATION_UNASSIGNED}`).set('Authorization', operator);
   assert.equal(forbiddenRead.status, 403);
 
-  records[0].indexresultmeasurements = [{ indexresults: { value: 42, category: 'GOOD', methodversions: { indextype: 'WQI' } } }];
+  attachIndex(records[0], 'WQI', 42, 'GOOD');
   const history = await request(app).get(`/api/water/history?stationId=${STATION_WATER}&limit=10&from=2026-02-03T04:05:06.000Z&to=2026-02-03T04:05:06.000Z`).set('Authorization', operator);
   assert.equal(history.status, 200);
   assert.equal(history.body.length, 1);
   assert.equal(history.body[0].ph, 7.2);
   assert.equal(history.body[0].wqi, 42);
-  assert.equal(lastFindManyArgs.take, 10);
+  assert.equal(lastGroupByArgs.take, 10);
+  assert.deepEqual(lastGroupByArgs.by, ['measuredat']);
+  assert.equal(lastFindManyArgs.take, undefined);
   assert.equal(lastFindManyArgs.where.parameters.is.domain, 'WATER');
   assert.equal(lastFindManyArgs.where.validationstatus, 'ACCEPTED');
 
@@ -245,7 +311,10 @@ async function run() {
   const latest = await request(app).get(`/api/air/latest?stationId=${STATION_AIR}`).set('Authorization', operator);
   assert.equal(latest.status, 200);
   assert.equal(latest.body.pm25, 8.4);
-  records.find((record) => record.stationid === STATION_AIR).indexresultmeasurements = [{ indexresults: { value: 64, category: 'MODERATE', methodversions: { indextype: 'AQI' } } }];
+  const latestAirRecord = records
+    .filter((record) => record.stationid === STATION_AIR)
+    .sort((left, right) => new Date(right.measuredat) - new Date(left.measuredat))[0];
+  attachIndex(latestAirRecord, 'AQI', 64, 'MODERATE');
   const latestWithIndex = await request(app).get(`/api/air/latest?stationId=${STATION_AIR}`).set('Authorization', operator);
   assert.equal(latestWithIndex.body.aqi, 64);
   assert.equal(latestWithIndex.body.aqiCategory, 'MODERATE');
@@ -272,6 +341,8 @@ async function run() {
         .get(historyPath)
         .set('Authorization', operator);
       assert.equal(acceptedOnlyHistory.status, 200);
+      assert.equal(lastGroupByArgs.where.validationstatus, 'ACCEPTED');
+      assert.equal(lastGroupByArgs.where.parameters.is.domain, domain.toUpperCase());
       assert.equal(lastFindManyArgs.where.validationstatus, 'ACCEPTED');
       assert.equal(lastFindManyArgs.where.parameters.is.domain, domain.toUpperCase());
       assert.deepEqual(acceptedOnlyHistory.body.map((row) => row[parameter]), [acceptedValue]);
@@ -288,6 +359,8 @@ async function run() {
         .get(latestPath)
         .set('Authorization', admin);
       assert.equal(acceptedOnlyLatest.status, 200);
+      assert.equal(lastGroupByArgs.where.validationstatus, 'ACCEPTED');
+      assert.equal(lastGroupByArgs.where.parameters.is.domain, domain.toUpperCase());
       assert.equal(lastFindManyArgs.where.validationstatus, 'ACCEPTED');
       assert.equal(lastFindManyArgs.where.parameters.is.domain, domain.toUpperCase());
       assert.equal(acceptedOnlyLatest.body[parameter], acceptedValue);
@@ -298,14 +371,14 @@ async function run() {
       .get(`/api/${domain}/history?stationId=${stationId}&from=2026-02-04T00:01:00.000Z&to=2026-02-04T00:03:00.000Z`)
       .set('Authorization', admin);
     assert.equal(nonAcceptedWindowHistory.status, 200);
-    assert.equal(lastFindManyArgs.where.validationstatus, 'ACCEPTED');
+    assert.equal(lastGroupByArgs.where.validationstatus, 'ACCEPTED');
     assert.deepEqual(nonAcceptedWindowHistory.body, []);
 
     const nonAcceptedWindowLatest = await request(app)
       .get(`/api/${domain}/latest?stationId=${stationId}&from=2026-02-04T00:01:00.000Z&to=2026-02-04T00:03:00.000Z`)
       .set('Authorization', admin);
     assert.equal(nonAcceptedWindowLatest.status, 200);
-    assert.equal(lastFindManyArgs.where.validationstatus, 'ACCEPTED');
+    assert.equal(lastGroupByArgs.where.validationstatus, 'ACCEPTED');
     assert.equal(nonAcceptedWindowLatest.body, null);
   }
 
@@ -320,10 +393,10 @@ async function run() {
     .get(`/api/air/history?stationId=${STATION_AIR}&from=2026-02-04T00:00:00.000Z&to=2026-02-04T00:03:00.000Z&parameter=pm25&limit=1&page=1`)
     .set('Authorization', admin);
   assert.equal(firstPage.status, 200);
-  assert.equal(lastFindManyArgs.where.validationstatus, 'ACCEPTED');
-  assert.equal(lastFindManyArgs.where.parameterid, PARAM_PM25);
-  assert.equal(lastFindManyArgs.skip, 0);
-  assert.equal(lastFindManyArgs.take, 1);
+  assert.equal(lastGroupByArgs.where.validationstatus, 'ACCEPTED');
+  assert.equal(lastGroupByArgs.where.parameterid, PARAM_PM25);
+  assert.equal(lastGroupByArgs.skip, 0);
+  assert.equal(lastGroupByArgs.take, 1);
   assert.deepEqual(firstPage.body.map((row) => row.pm25), [101]);
 
   const paginatedHistory = await request(app)
@@ -331,8 +404,8 @@ async function run() {
     .set('Authorization', admin);
   assert.equal(paginatedHistory.status, 200);
   assert.deepEqual(paginatedHistory.body, []);
-  assert.equal(lastFindManyArgs.skip, 1);
-  assert.equal(lastFindManyArgs.take, 1);
+  assert.equal(lastGroupByArgs.skip, 1);
+  assert.equal(lastGroupByArgs.take, 1);
 
   assert.deepEqual(
     records.filter((row) => row.validationstatus !== 'ACCEPTED').map((row) => [row.id, row.validationstatus]),
@@ -444,6 +517,64 @@ async function run() {
   assert.equal(failedRecent.status, 500);
   assert.deepEqual(failedRecent.body, { error: 'Unable to load recent measurements' });
   recentError = null;
+
+  const historyParameters = [
+    [PARAM_PM25, 21],
+    [PARAM_PM10, 31],
+    [PARAM_NO2, 41],
+    [PARAM_SO2, 51],
+  ];
+  const historyBase = Date.now() - 1000;
+  for (let point = 0; point < 125; point += 1) {
+    const measuredat = new Date(historyBase - point * 30 * 60 * 1000);
+    for (const [parameterid, value] of historyParameters) {
+      records.push({
+        id: `history-${point}-${parameterid}`,
+        stationid: STATION_AIR,
+        parameterid,
+        value,
+        measuredat,
+        source: 'SENSOR',
+        validationstatus: 'ACCEPTED',
+      });
+    }
+  }
+  const historyPageOne = await request(app)
+    .get(`/api/air/history?stationId=${STATION_AIR}&hours=72&limit=100&page=1`)
+    .set('Authorization', admin);
+  assert.equal(historyPageOne.status, 200);
+  assert.equal(historyPageOne.body.length, 100);
+  assert.deepEqual(lastGroupByArgs.by, ['measuredat']);
+  assert.equal(lastGroupByArgs.take, 100);
+  assert.equal(lastGroupByArgs.where.measuredat.gte instanceof Date, true);
+  assert.equal(lastFindManyArgs.take, undefined);
+  assert.equal(lastFindManyArgs.where.measuredat.in.length, 100);
+  assert.deepEqual(
+    historyPageOne.body.map((point) => point.recordedAt),
+    [...historyPageOne.body.map((point) => point.recordedAt)].sort((left, right) => new Date(left) - new Date(right))
+  );
+  assert.equal(new Set(historyPageOne.body.map((point) => point.recordedAt)).size, 100);
+  assert.ok(['pm25', 'pm10', 'no2', 'so2'].every((key) => historyPageOne.body[0][key] != null));
+
+  const historyPageTwo = await request(app)
+    .get(`/api/air/history?stationId=${STATION_AIR}&hours=72&limit=100&page=2`)
+    .set('Authorization', admin);
+  assert.equal(historyPageTwo.status, 200);
+  assert.equal(lastGroupByArgs.skip, 100);
+  const expectedHistoryTimestamps = new Set(records
+    .filter((record) => (
+      record.stationid === STATION_AIR &&
+      record.validationstatus === 'ACCEPTED' &&
+      parameters.find((parameter) => parameter.id === record.parameterid)?.domain === 'AIR' &&
+      record.measuredat >= lastGroupByArgs.where.measuredat.gte
+    ))
+    .map((record) => new Date(record.measuredat).toISOString()));
+  assert.equal(historyPageTwo.body.length, expectedHistoryTimestamps.size - 100);
+  assert.equal(new Set([
+    ...historyPageOne.body.map((point) => point.recordedAt),
+    ...historyPageTwo.body.map((point) => point.recordedAt),
+  ]).size, expectedHistoryTimestamps.size);
+  assert.ok(new Date(historyPageTwo.body.at(-1).recordedAt) < new Date(historyPageOne.body[0].recordedAt));
 
   console.log('Measurement route tests passed.');
 }

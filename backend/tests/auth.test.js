@@ -77,9 +77,45 @@ app.get('/api/admin', authMiddleware, authMiddleware.requireRole('ADMIN'), (req,
 });
 
 async function run() {
+  const invalidEmail = await request(app)
+    .post('/api/auth/register')
+    .send({ name: 'Bad Email', email: 'not-an-email', password: 'password123' });
+  assert.equal(invalidEmail.status, 400);
+
+  const longEmail = await request(app)
+    .post('/api/auth/register')
+    .send({ name: 'Long Email', email: `${'a'.repeat(246)}@test.com`, password: 'password123' });
+  assert.equal(longEmail.status, 400);
+
+  const shortPassword = await request(app)
+    .post('/api/auth/register')
+    .send({ name: 'Short Pw', email: 'short@test.com', password: 'short' });
+  assert.equal(shortPassword.status, 400);
+
+  const oversizedUtf8Password = await request(app)
+    .post('/api/auth/register')
+    .send({ name: 'Big Pw', email: 'bigpw@test.com', password: '😀'.repeat(19) });
+  assert.equal(oversizedUtf8Password.status, 400);
+
+  const eightSpaces = await request(app)
+    .post('/api/auth/register')
+    .send({ name: 'Spaces Pw', email: 'spaces@test.com', password: '        ' });
+  assert.equal(eightSpaces.status, 400);
+
+  const mixedWhitespace = await request(app)
+    .post('/api/auth/register')
+    .send({ name: 'Mixed WS', email: 'mixedws@test.com', password: '\t\n      ' });
+  assert.equal(mixedWhitespace.status, 400);
+
+  const spaceInPassword = await request(app)
+    .post('/api/auth/register')
+    .send({ name: 'Space User', email: 'spaceuser@test.com', password: 'pass word' });
+  assert.equal(spaceInPassword.status, 201);
+  assert.equal(await bcrypt.compare('pass word', users.get('spaceuser@test.com').password), true);
+
   const register = await request(app)
     .post('/api/auth/register')
-    .send({ name: 'Test User', email: ' Test@Test.com ', password: 'password123' });
+    .send({ name: 'Test User', email: ' Test@Test.com ', password: 'password123', role: 'ADMIN' });
   assert.equal(register.status, 201);
   assert.equal(register.body.name, 'Test User');
   assert.equal(register.body.email, 'test@test.com');
@@ -155,6 +191,16 @@ async function run() {
     .get('/api/admin')
     .set('Authorization', `Bearer ${adminToken}`);
   assert.equal(permittedRole.status, 200);
+
+  storedUser.isactive = false;
+  const inactiveLogin = await request(app)
+    .post('/api/auth/login')
+    .send({ email: 'test@test.com', password: 'password123' });
+  assert.equal(inactiveLogin.status, 401);
+  const inactiveProtected = await request(app)
+    .get('/api/protected')
+    .set('Authorization', `Bearer ${adminToken}`);
+  assert.equal(inactiveProtected.status, 401);
 
   console.log('Authentication tests passed.');
 }

@@ -7,7 +7,25 @@ const { requireRole } = auth;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const INDEX_INCLUDE = {
   indexresultmeasurements: {
-    include: { indexresults: { include: { methodversions: true } } },
+    include: {
+      indexresults: {
+        include: {
+          methodversions: true,
+          indexresultmeasurements: {
+            include: {
+              measurements: {
+                select: {
+                  stationid: true,
+                  measuredat: true,
+                  validationstatus: true,
+                  parameters: { select: { domain: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
   },
 };
 
@@ -15,19 +33,29 @@ function isValidDate(value) {
   return (typeof value === 'string' || value instanceof Date) && !Number.isNaN(new Date(value).getTime());
 }
 
-function asIndexResult(measurement, type) {
+function asIndexResult(measurement, type, domain, snapshotAt) {
+  const snapshotTime = new Date(snapshotAt).getTime();
   for (const link of measurement.indexresultmeasurements || []) {
     const result = link.indexresults;
-    if (result?.methodversions?.indextype === type) return result;
+    if (result?.methodversions?.indextype !== type) continue;
+    const inputs = result.indexresultmeasurements || [];
+    const matchesSnapshot = inputs.length > 0 && inputs.every(({ measurements: input }) => (
+      input &&
+      input.stationid === measurement.stationid &&
+      input.validationstatus === 'ACCEPTED' &&
+      input.parameters?.domain === domain &&
+      new Date(input.measuredat).getTime() === snapshotTime
+    ));
+    if (matchesSnapshot) return result;
   }
   return null;
 }
 
-function mapMeasurement(row, domain, station) {
+function mapMeasurement(row, domain, station, snapshotAt = row.measuredat) {
   const parameter = row.parameters || {};
   const code = String(parameter.code || '').toLowerCase();
-  const aq = asIndexResult(row, 'AQI');
-  const wq = asIndexResult(row, 'WQI');
+  const aq = asIndexResult(row, 'AQI', domain, snapshotAt);
+  const wq = asIndexResult(row, 'WQI', domain, snapshotAt);
   const mapped = {
     id: row.id,
     stationId: row.stationid,
@@ -49,17 +77,17 @@ function mapMeasurement(row, domain, station) {
   return mapped;
 }
 
-function indexValue(rows, type) {
+function indexValue(rows, type, domain, snapshotAt) {
   for (const row of rows) {
-    const result = asIndexResult(row, type);
+    const result = asIndexResult(row, type, domain, snapshotAt);
     if (result?.value != null) return Number(result.value);
   }
   return null;
 }
 
-function indexCategory(rows, type) {
+function indexCategory(rows, type, domain, snapshotAt) {
   for (const row of rows) {
-    const result = asIndexResult(row, type);
+    const result = asIndexResult(row, type, domain, snapshotAt);
     if (result?.category) return result.category;
   }
   return null;
@@ -67,22 +95,29 @@ function indexCategory(rows, type) {
 
 function aggregateRows(rows, domain, station) {
   if (!rows.length) return null;
+  const orderedRows = [...rows].sort((left, right) => (
+    new Date(right.measuredat).getTime() - new Date(left.measuredat).getTime()
+  ));
+  const latest = orderedRows[0];
+  const snapshotTime = new Date(latest.measuredat).getTime();
+  const snapshotRows = orderedRows.filter((row) => new Date(row.measuredat).getTime() === snapshotTime);
   const latestByCode = new Map();
-  for (const row of rows) {
+  for (const row of snapshotRows) {
     const code = String(row.parameters?.code || '').toLowerCase();
-    if (code && !latestByCode.has(code)) latestByCode.set(code, mapMeasurement(row, domain, station));
+    if (code && !latestByCode.has(code)) {
+      latestByCode.set(code, mapMeasurement(row, domain, station, latest.measuredat));
+    }
   }
-  const latest = rows[0];
   const result = {
     id: latest.id,
     stationId: latest.stationid,
     stationName: station?.name || latest.stations?.name || null,
     stationType: station?.stationtype || latest.stations?.stationtype || null,
     recordedAt: new Date(latest.measuredat).toISOString(),
-    aqi: indexValue(rows, 'AQI'),
-    aqiCategory: indexCategory(rows, 'AQI'),
-    wqi: indexValue(rows, 'WQI'),
-    wqiCategory: indexCategory(rows, 'WQI'),
+    aqi: indexValue(snapshotRows, 'AQI', domain, latest.measuredat),
+    aqiCategory: indexCategory(snapshotRows, 'AQI', domain, latest.measuredat),
+    wqi: indexValue(snapshotRows, 'WQI', domain, latest.measuredat),
+    wqiCategory: indexCategory(snapshotRows, 'WQI', domain, latest.measuredat),
   };
   for (const [code, measurement] of latestByCode) result[code] = measurement.value;
   return result;
@@ -98,7 +133,53 @@ function aggregateSeries(rows, domain, station) {
   return [...groups.entries()].map(([recordedAt, group]) => {
     const item = aggregateRows(group, domain, station);
     return { ...item, recordedAt };
-  });
+  }).sort((left, right) => new Date(right.recordedAt) - new Date(left.recordedAt));
+}
+
+function summaryStation(station) {
+  return {
+    id: station.id,
+    name: station.name,
+    code: station.stationcode,
+    type: station.stationtype,
+    status: station.status,
+    lat: Number(station.latitude),
+    lng: Number(station.longitude),
+    area: station.locality ?? station.districts?.name ?? null,
+  };
+}
+
+function cityTrend(stations, domain) {
+  const metric = domain === 'AIR' ? 'aqi' : 'wqi';
+  const byHour = new Map();
+
+  for (const station of stations) {
+    if (station.status === 'INACTIVE') continue;
+    const stationHours = new Map();
+    for (const point of aggregateSeries(station.measurements || [], domain, station)) {
+      const value = point[metric];
+      if (value == null || !Number.isFinite(Number(value))) continue;
+      const hour = Math.floor(new Date(point.recordedAt).getTime() / 3600000) * 3600000;
+      const bucket = stationHours.get(hour) || { sum: 0, count: 0 };
+      bucket.sum += Number(value);
+      bucket.count += 1;
+      stationHours.set(hour, bucket);
+    }
+
+    for (const [hour, bucket] of stationHours) {
+      const cityBucket = byHour.get(hour) || { sum: 0, count: 0 };
+      cityBucket.sum += bucket.sum / bucket.count;
+      cityBucket.count += 1;
+      byHour.set(hour, cityBucket);
+    }
+  }
+
+  return [...byHour.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([hour, bucket]) => ({
+      timestamp: new Date(hour).toISOString(),
+      value: Math.round((bucket.sum / bucket.count) * 10) / 10,
+    }));
 }
 
 function createMeasurementRouter({ domain }) {
@@ -183,18 +264,109 @@ function createMeasurementRouter({ domain }) {
       ...(parameter && { parameterid: parameter.id }),
       ...(Object.keys(measuredat).length && { measuredat }),
     };
-    const rows = await prisma.measurement.findMany({
+    const timestampGroups = await prisma.measurement.groupBy({
+      by: ['measuredat'],
       where,
-      include,
       orderBy: { measuredat: 'desc' },
       skip: explicitLatest ? 0 : (page - 1) * limit,
-      take: explicitLatest ? 100 : limit,
+      take: explicitLatest ? 1 : limit,
+    });
+    const timestamps = timestampGroups.map((group) => group.measuredat);
+    if (!timestamps.length) return res.json(explicitLatest ? null : []);
+
+    const rows = await prisma.measurement.findMany({
+      where: {
+        ...where,
+        measuredat: explicitLatest
+          ? { equals: timestamps[0] }
+          : { ...(where.measuredat || {}), in: timestamps },
+      },
+      include,
+      orderBy: [{ measuredat: 'desc' }, { id: 'desc' }],
     });
     if (explicitLatest) return res.json(aggregateRows(rows, domain, station));
-    return res.json(aggregateSeries(rows, domain, station));
+    return res.json(aggregateSeries(rows, domain, station).reverse());
   }
 
   router.use(auth, requireRole('ADMIN', 'OPERATOR'));
+  router.get('/summary', async (req, res) => {
+    try {
+      const stations = await prisma.monitoringstation.findMany({
+        where: {
+          stationtype: { in: [domain, 'BOTH'] },
+          ...(req.user.role === 'ADMIN' ? {} : {
+            stationassignments: { some: { userid: req.user.id, endedat: null } },
+          }),
+        },
+        include: {
+          districts: { select: { name: true } },
+        },
+        orderBy: { name: 'asc' },
+      });
+
+      const stationIds = stations.map((station) => station.id);
+      const acceptedDomainFilter = {
+        parameters: { is: { domain } },
+        validationstatus: 'ACCEPTED',
+      };
+      const latestGroups = stationIds.length
+        ? await prisma.measurement.groupBy({
+          by: ['stationid'],
+          where: { stationid: { in: stationIds }, ...acceptedDomainFilter },
+          _max: { measuredat: true },
+        })
+        : [];
+      const latestPairs = latestGroups
+        .filter((group) => group._max.measuredat)
+        .map((group) => ({ stationid: group.stationid, measuredat: group._max.measuredat }));
+      const latestRows = latestPairs.length
+        ? await prisma.measurement.findMany({
+          where: { OR: latestPairs, ...acceptedDomainFilter },
+          include: { stations: true, parameters: { include: { units: true } }, ...INDEX_INCLUDE },
+          orderBy: [{ measuredat: 'desc' }, { id: 'desc' }],
+        })
+        : [];
+
+      const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const activeStations = stations.filter((station) => station.status !== 'INACTIVE');
+      const activeStationIds = activeStations.map((station) => station.id);
+      const trendRows = activeStationIds.length
+        ? await prisma.measurement.findMany({
+          where: {
+            stationid: { in: activeStationIds },
+            ...acceptedDomainFilter,
+            measuredat: { gte: cutoff },
+          },
+          include: { stations: true, parameters: { include: { units: true } }, ...INDEX_INCLUDE },
+          orderBy: [{ measuredat: 'desc' }, { id: 'desc' }],
+        })
+        : [];
+
+      const latestByStation = new Map();
+      for (const row of latestRows) {
+        if (!latestByStation.has(row.stationid)) latestByStation.set(row.stationid, []);
+        latestByStation.get(row.stationid).push(row);
+      }
+      const trendByStation = new Map();
+      for (const row of trendRows) {
+        if (!trendByStation.has(row.stationid)) trendByStation.set(row.stationid, []);
+        trendByStation.get(row.stationid).push(row);
+      }
+      const byStation = stations.map((station) => ({
+        station: summaryStation(station),
+        latest: aggregateRows(latestByStation.get(station.id) || [], domain, station),
+      }));
+      const trendStations = activeStations.map((station) => ({
+        ...station,
+        measurements: trendByStation.get(station.id) || [],
+      }));
+      return res.json({ byStation, trend: cityTrend(trendStations, domain) });
+    } catch (error) {
+      console.error(`${domain} summary failed:`, error.message);
+      return res.status(500).json({ error: `Unable to load ${lowerDomain} summary` });
+    }
+  });
+
   router.post('/stations/:stationId', async (req, res) => {
     const result = await submitMeasurement({
       stationId: req.params.stationId,
