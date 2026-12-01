@@ -37,7 +37,7 @@ API is finished. To connect to the real backend:
 ```bash
 cp .env.example .env
 # then edit .env:
-#   VITE_API_URL=http://localhost:5000/api
+#   VITE_API_URL=http://localhost:3001/api
 #   VITE_USE_MOCKS=false
 ```
 

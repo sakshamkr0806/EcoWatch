@@ -20,7 +20,7 @@ const RANGES = [
 ];
 
 export default function AirQuality() {
-  const { stations } = useData();
+  const { stations, loading: stationsLoading, error: stationsError } = useData();
   const airStations = stations.filter((s) => (s.type === 'AIR' || s.type === 'BOTH') && s.status !== 'INACTIVE');
 
   const [stationId, setStationId] = useState('');
@@ -36,8 +36,10 @@ export default function AirQuality() {
 
   const latest = latestQ.data;
   const series = seriesQ.data || [];
-  const loading = !stationId || latestQ.loading || seriesQ.loading;
-  const error = latestQ.error || seriesQ.error;
+  const loading = stationsLoading || (stationId
+    ? latestQ.loading || seriesQ.loading
+    : airStations.length > 0);
+  const error = stationsError || latestQ.error || seriesQ.error;
 
   const pollutantCards = useMemo(() => {
     if (!latest) return [];
@@ -57,7 +59,21 @@ export default function AirQuality() {
     return series.filter((_, i) => (series.length - 1 - i) % step === 0).slice(0, 12).reverse();
   }, [series]);
 
-  if (!stations.length && !error) return <Spinner label="Loading stations…" />;
+  if (stationsLoading && !stations.length) return <Spinner label="Loading stations…" />;
+  if (stationsError) return <EmptyState icon="alert" title="Could not load stations" message={stationsError} />;
+  if (!airStations.length) {
+    return (
+      <>
+        <div className="page-header">
+          <div>
+            <h2 className="page-title">Air Quality</h2>
+            <p className="page-sub">PM2.5, PM10, NO₂ and SO₂ readings with the computed Air Quality Index.</p>
+          </div>
+        </div>
+        <Card><EmptyState title="No active air stations" message="There are no active stations configured to report air quality." /></Card>
+      </>
+    );
+  }
 
   return (
     <>

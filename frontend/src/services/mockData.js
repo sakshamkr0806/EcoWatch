@@ -282,7 +282,7 @@ function cityTrend(byStation, stationIds, hours, field) {
       if (reading) values.push(reading[field]);
     });
     if (values.length) {
-      out.push({ label: chartLabel(new Date(t).toISOString(), hours), value: round(avg(values), 1) });
+      out.push({ timestamp: new Date(hourKey * HOUR).toISOString(), value: round(avg(values), 1) });
     }
   }
   return out;
