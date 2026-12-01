@@ -23,7 +23,7 @@ const RANGES = [
 const SCORERS = { ph: scorePh, do: scoreDo, turbidity: scoreTurbidity, tds: scoreTds };
 
 export default function WaterQuality() {
-  const { stations } = useData();
+  const { stations, loading: stationsLoading, error: stationsError } = useData();
   const waterStations = stations.filter((s) => (s.type === 'WATER' || s.type === 'BOTH') && s.status !== 'INACTIVE');
 
   const [stationId, setStationId] = useState('');
@@ -38,8 +38,10 @@ export default function WaterQuality() {
 
   const latest = latestQ.data;
   const series = seriesQ.data || [];
-  const loading = !stationId || latestQ.loading || seriesQ.loading;
-  const error = latestQ.error || seriesQ.error;
+  const loading = stationsLoading || (stationId
+    ? latestQ.loading || seriesQ.loading
+    : waterStations.length > 0);
+  const error = stationsError || latestQ.error || seriesQ.error;
 
   const paramCards = useMemo(() => {
     if (!latest) return [];
@@ -60,7 +62,21 @@ export default function WaterQuality() {
     return series.filter((_, i) => (series.length - 1 - i) % step === 0).slice(0, 12).reverse();
   }, [series]);
 
-  if (!stations.length && !error) return <Spinner label="Loading stations…" />;
+  if (stationsLoading && !stations.length) return <Spinner label="Loading stations…" />;
+  if (stationsError) return <EmptyState icon="alert" title="Could not load stations" message={stationsError} />;
+  if (!waterStations.length) {
+    return (
+      <>
+        <div className="page-header">
+          <div>
+            <h2 className="page-title">Water Quality</h2>
+            <p className="page-sub">pH, dissolved oxygen, turbidity and TDS readings with the computed Water Quality Index.</p>
+          </div>
+        </div>
+        <Card><EmptyState title="No active water stations" message="There are no active stations configured to report water quality." /></Card>
+      </>
+    );
+  }
 
   const category = latest ? getWQICategory(latest.wqi) : null;
   const goodWater = category && (category.label === 'Excellent' || category.label === 'Good');

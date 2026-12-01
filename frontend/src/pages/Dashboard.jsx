@@ -16,7 +16,9 @@ import MapPanel from '../components/maps/MapPanel';
 import Icon from '../components/common/Icons';
 import { getAQICategory } from '../utils/aqi';
 import { getWQICategory } from '../utils/wqi';
-import { timeAgo, round } from '../utils/format';
+import { timeAgo } from '../utils/format';
+import { finiteIndex } from '../utils/indexValue.js';
+import { summarizeCityIndices } from '../utils/dashboardSummary.js';
 
 const SEVERITY_COLORS = { LOW: '#94a3b8', MODERATE: '#d97706', HIGH: '#dc2626', CRITICAL: '#7f1d1d' };
 
@@ -41,14 +43,10 @@ export default function Dashboard() {
 
   const view = useMemo(() => {
     if (!airQ.data || !waterQ.data) return null;
-    const airEntries = airQ.data.byStation.filter((e) => e.latest);
-    const waterEntries = waterQ.data.byStation.filter((e) => e.latest);
-    const activeAir = airEntries.filter((e) => e.station.status !== 'INACTIVE');
-    const activeWater = waterEntries.filter((e) => e.station.status !== 'INACTIVE');
-
-    const cityAqi = activeAir.length ? round(activeAir.reduce((s, e) => s + e.latest.aqi, 0) / activeAir.length, 0) : null;
-    const worst = activeAir.reduce((w, e) => (!w || e.latest.aqi > w.latest.aqi ? e : w), null);
-    const cityWqi = activeWater.length ? round(activeWater.reduce((s, e) => s + e.latest.wqi, 0) / activeWater.length, 0) : null;
+    const airEntries = (airQ.data.byStation || []).filter((entry) => entry?.latest);
+    const waterEntries = (waterQ.data.byStation || []).filter((entry) => entry?.latest);
+    const indexSummary = summarizeCityIndices(airEntries, waterEntries);
+    const { cityAqi, cityWqi, worst, activeAir, activeWater } = indexSummary;
 
     const openAlerts = alerts.filter((a) => a.status !== 'RESOLVED');
     const criticalAlerts = openAlerts.filter((a) => a.severity === 'CRITICAL' || a.severity === 'HIGH');
@@ -63,21 +61,32 @@ export default function Dashboard() {
     const markers = stations.map((s) => {
       const air = airByStation[s.id];
       const water = waterByStation[s.id];
-      if (air) {
-        const cat = getAQICategory(air.aqi);
-        return { ...s, color: s.status === 'ACTIVE' ? cat.color : '#94a3b8', label: `AQI ${air.aqi} (${cat.label})` };
+      const aqi = finiteIndex(air?.aqi);
+      const wqi = finiteIndex(water?.wqi);
+      if (air && aqi !== null) {
+        const cat = getAQICategory(aqi);
+        return { ...s, color: s.status === 'ACTIVE' ? cat.color : '#94a3b8', label: `AQI ${aqi} (${cat.label})` };
       }
-      if (water) {
-        const cat = getWQICategory(water.wqi);
-        return { ...s, color: s.status === 'ACTIVE' ? cat.color : '#94a3b8', label: `WQI ${water.wqi} (${cat.label})` };
+      if (water && wqi !== null) {
+        const cat = getWQICategory(wqi);
+        return { ...s, color: s.status === 'ACTIVE' ? cat.color : '#94a3b8', label: `WQI ${wqi} (${cat.label})` };
       }
+      if (air || water) return { ...s, color: '#94a3b8', label: air && water ? 'Index unavailable' : air ? 'AQI unavailable' : 'WQI unavailable' };
       return { ...s, color: '#94a3b8', label: 'No recent data' };
     });
 
     const airMap = airByStation;
     const waterMap = waterByStation;
 
-    return { cityAqi, worst, cityWqi, openAlerts, criticalAlerts, severityData, markers, airMap, waterMap, activeAir };
+    return {
+      ...indexSummary,
+      openAlerts,
+      criticalAlerts,
+      severityData,
+      markers,
+      airMap,
+      waterMap,
+    };
   }, [airQ.data, waterQ.data, alerts, stations]);
 
   if (loading) return <Spinner label="Loading dashboard…" />;
@@ -100,24 +109,28 @@ export default function Dashboard() {
       <div className="grid-4">
         <StatCard
           icon="wind"
-          tone={view.cityAqi ? AQI_TONE[getAQICategory(view.cityAqi).label] || 'amber' : 'gray'}
+          tone={view.cityAqi !== null ? AQI_TONE[getAQICategory(view.cityAqi).label] || 'amber' : 'gray'}
           label="City AQI (average)"
           value={view.cityAqi ?? '—'}
-          sub={view.cityAqi
-            ? `${getAQICategory(view.cityAqi).label} · ${view.activeAir.length} stations reporting`
-            : 'No air data'}
+          sub={view.cityAqi !== null
+            ? `${getAQICategory(view.cityAqi).label} · ${view.airIndexCount} stations reporting`
+            : view.activeAir.length ? 'AQI unavailable' : 'No air data'}
         />
         <StatCard
           icon="alert" tone="red"
           label="Most polluted station"
           value={view.worst ? view.worst.station.code : '—'}
-          sub={view.worst ? `${view.worst.station.name} · AQI ${view.worst.latest.aqi}` : 'No data'}
+          sub={view.worst
+            ? `${view.worst.station.name} · AQI ${finiteIndex(view.worst.latest.aqi)}`
+            : view.activeAir.length ? 'AQI unavailable' : 'No data'}
         />
         <StatCard
           icon="drop" tone="blue"
           label="City WQI (average)"
           value={view.cityWqi ?? '—'}
-          sub={view.cityWqi ? getWQICategory(view.cityWqi).label : 'No water data'}
+          sub={view.cityWqi !== null
+            ? getWQICategory(view.cityWqi).label
+            : view.activeWater.length ? 'WQI unavailable' : 'No water data'}
         />
         <StatCard
           icon="bell" tone="amber"
@@ -195,18 +208,18 @@ export default function Dashboard() {
                     </td>
                     <td><Badge variant={typeVariant(s.type)}>{s.type}</Badge></td>
                     <td>
-                      {air ? (
+                      {air && finiteIndex(air.aqi) !== null ? (
                         <span className="index-pill" style={{ background: `${air.color}18`, color: air.color }}>
-                          {air.aqi} · {air.category}
+                          {finiteIndex(air.aqi)} · {air.category}
                         </span>
-                      ) : '—'}
+                      ) : air ? <span className="muted">Unavailable</span> : '—'}
                     </td>
                     <td>
-                      {water ? (
+                      {water && finiteIndex(water.wqi) !== null ? (
                         <span className="index-pill" style={{ background: `${water.color}18`, color: water.color }}>
-                          {water.wqi} · {water.category}
+                          {finiteIndex(water.wqi)} · {water.category}
                         </span>
-                      ) : '—'}
+                      ) : water ? <span className="muted">Unavailable</span> : '—'}
                     </td>
                     <td><Badge variant={statusVariant(s.status)}>{s.status}</Badge></td>
                     <td className="muted">{(air || water) && timeAgo((air || water).recordedAt)}</td>

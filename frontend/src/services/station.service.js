@@ -1,12 +1,13 @@
 // Monitoring stations service.
 import { request, USE_MOCKS } from './api';
 import { mock } from './mockData';
+import { fetchAllPages } from './adapters.js';
 
 export const stationService = {
   getStations() {
     if (USE_MOCKS) return mock.getStations();
-    // Backend: GET /api/stations
-    return request('/stations');
+    // Backend pagination defaults to 20; load every page for network-wide views.
+    return fetchAllPages((page, limit) => request(`/stations?page=${page}&limit=${limit}`));
   },
 
   getStation(id) {

@@ -6,7 +6,7 @@
 //   2. set VITE_USE_MOCKS=false and point VITE_API_URL at the backend
 // Every service in src/services already has the real call written out.
 
-export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
 
 // Mocks are ON unless VITE_USE_MOCKS is explicitly "false".
 export const USE_MOCKS = (import.meta.env.VITE_USE_MOCKS ?? 'true') !== 'false';

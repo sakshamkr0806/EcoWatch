@@ -7,6 +7,10 @@ const authMiddleware = require('../middleware/auth');
 const router = express.Router();
 const TOKEN_LIFETIME = '7d';
 const ROLE_PRIORITY = ['ADMIN', 'OPERATOR'];
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_EMAIL_LENGTH = 254;
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_BYTES = 72;
 
 function getJwtSecret() {
   if (!process.env.JWT_SECRET) {
@@ -43,11 +47,14 @@ function mapUniqueViolation(error) {
 
 router.post('/register', async (req, res) => {
   const { name, email, password } = req.body || {};
-  if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
-    return res.status(400).json({ error: 'Email and password required' });
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!normalizedEmail || normalizedEmail.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(normalizedEmail)) {
+    return res.status(400).json({ error: 'A valid email address (max 254 characters) is required' });
+  }
+  if (typeof password !== 'string' || !password.trim() || password.length < MIN_PASSWORD_LENGTH || Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
+    return res.status(400).json({ error: 'Password must be at least 8 non-whitespace characters and at most 72 bytes' });
   }
 
-  const normalizedEmail = email.trim().toLowerCase();
   try {
     const jwtSecret = getJwtSecret();
     const existingUser = await prisma.user.findUnique({ where: { email: normalizedEmail } });
