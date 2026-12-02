@@ -46,7 +46,7 @@ function mapUniqueViolation(error) {
 }
 
 router.post('/register', async (req, res) => {
-  const { name, email, password } = req.body || {};
+  const { name: fullname, email, password } = req.body || {};
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!normalizedEmail || normalizedEmail.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(normalizedEmail)) {
     return res.status(400).json({ error: 'A valid email address (max 254 characters) is required' });
@@ -63,8 +63,8 @@ router.post('/register', async (req, res) => {
     }
 
     // Self-service registration is limited to the least-privileged canonical role.
-    const operatorRole = await prisma.role.findFirst({ where: { name: 'OPERATOR' } });
-    if (!operatorRole) {
+    const viewerRole = await prisma.role.findFirst({ where: { name: 'VIEWER' } });
+    if (!viewerRole) {
       return res.status(503).json({ error: 'Registration is not configured' });
     }
 
@@ -72,20 +72,20 @@ router.post('/register', async (req, res) => {
     const user = await prisma.$transaction(async (transaction) => {
       const createdUser = await transaction.user.create({
         data: {
-          fullname: typeof name === 'string' && name.trim() ? name.trim() : null,
+          fullname: typeof fullname === 'string' && fullname.trim() ? fullname.trim() : null,
           email: normalizedEmail,
           password: hashedPassword,
           updatedat: new Date(),
         },
       });
       await transaction.userRoles.create({
-        data: { userid: createdUser.id, roleid: operatorRole.id },
+        data: { userid: createdUser.id, roleid: viewerRole.id },
       });
       return createdUser;
     });
 
-    const token = issueToken(user, 'OPERATOR', jwtSecret);
-    return res.status(201).json({ ...publicUser(user, ['OPERATOR']), token });
+    const token = issueToken(user, 'VIEWER', jwtSecret);
+    return res.status(201).json({ ...publicUser(user, ['VIEWER']), token });
   } catch (error) {
     if (mapUniqueViolation(error)) {
       return res.status(409).json({ error: 'User already exists' });

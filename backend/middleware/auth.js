@@ -1,7 +1,7 @@
 const jwt = require('jsonwebtoken');
 const prisma = require('../config');
 
-const VALID_ROLES = new Set(['ADMIN', 'OPERATOR']);
+  const VALID_ROLES = new Set(['ADMIN', 'OPERATOR', 'VIEWER']);
 
 async function authMiddleware(req, res, next) {
   const authorization = req.get('authorization');

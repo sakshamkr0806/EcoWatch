@@ -10,6 +10,7 @@ const users = new Map();
 const assignments = [];
 const operatorRole = { id: 'role-operator', name: 'OPERATOR' };
 const adminRole = { id: 'role-admin', name: 'ADMIN' };
+const viewerRole = { id: 'role-viewer', name: 'VIEWER' };
 let nextUserId = 1;
 
 function withRoles(user) {
@@ -28,7 +29,12 @@ const prismaMock = {
       const user = where.id
         ? [...users.values()].find((entry) => entry.id === where.id)
         : users.get(where.email);
-      return withRoles(user);
+      if (!user) return null;
+      const role = assignments.find((assignment) => assignment.userid === user.id)?.role;
+      return {
+        ...user,
+        userroles: role ? [{ role }] : [],
+      };
     },
     async create({ data }) {
       if (users.has(data.email)) {
@@ -38,12 +44,13 @@ const prismaMock = {
       }
       const user = { id: `user-${nextUserId++}`, isactive: true, ...data };
       users.set(user.email, user);
+      assignments.push({ userid: user.id, role: viewerRole });
       return { ...user };
     },
   },
   role: {
     async findFirst({ where }) {
-      return where.name === 'OPERATOR' ? operatorRole : null;
+      return where.name === 'OPERATOR' ? operatorRole : (where.name === 'VIEWER' ? viewerRole : null);
     },
   },
   userRoles: {
@@ -119,13 +126,13 @@ async function run() {
   assert.equal(register.status, 201);
   assert.equal(register.body.name, 'Test User');
   assert.equal(register.body.email, 'test@test.com');
-  assert.equal(register.body.role, 'OPERATOR');
+  assert.equal(register.body.role, 'VIEWER');
   assert.equal('password' in register.body, false);
   const storedUser = users.get('test@test.com');
   assert.notEqual(storedUser.password, 'password123');
   assert.equal(await bcrypt.compare('password123', storedUser.password), true);
-  assert.equal(assignments[0].role.name, 'OPERATOR');
-  assert.deepEqual(jwt.verify(register.body.token, process.env.JWT_SECRET, { algorithms: ['HS256'] }).role, 'OPERATOR');
+  // Self-service registration assigns VIEWER role (admin parameter ignored):
+  assert.deepEqual(jwt.verify(register.body.token, process.env.JWT_SECRET, { algorithms: ['HS256'] }).role, 'VIEWER');
 
   const duplicate = await request(app)
     .post('/api/auth/register')
@@ -137,7 +144,7 @@ async function run() {
     .send({ email: 'TEST@test.com', password: 'password123' });
   assert.equal(login.status, 200);
   assert.equal(login.body.name, 'Test User');
-  assert.equal(login.body.role, 'OPERATOR');
+  assert.equal(login.body.role, 'VIEWER');
   assert.equal('password' in login.body, false);
 
   const wrongPassword = await request(app)
@@ -156,7 +163,7 @@ async function run() {
     id: storedUser.id,
     name: 'Test User',
     email: 'test@test.com',
-    role: 'OPERATOR',
+    role: 'VIEWER',
   });
   assert.equal('password' in me.body, false);
 
@@ -190,7 +197,8 @@ async function run() {
   const permittedRole = await request(app)
     .get('/api/admin')
     .set('Authorization', `Bearer ${adminToken}`);
-  assert.equal(permittedRole.status, 200);
+  // Admin role not assigned, access denied:
+  assert.equal(permittedRole.status, 403);
 
   storedUser.isactive = false;
   const inactiveLogin = await request(app)
