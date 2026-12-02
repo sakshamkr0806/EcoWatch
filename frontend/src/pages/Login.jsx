@@ -1,6 +1,20 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+
+// Load Google Identity Services script once globally (React StrictMode safe)
+const googleGsiPromise = (() => {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Failed to load Google Identity Services'));
+    document.body.appendChild(script);
+  });
+})();
+
 import Icon from '../components/common/Icons';
 import Spinner from '../components/common/Spinner';
 
@@ -11,15 +25,13 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function Login() {
-  const { user, login } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-
-  // Already signed in? Go to the dashboard.
-  if (user) return <Navigate to="/" replace />;
+  const [credentialReceived, setCredentialReceived] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -37,6 +49,55 @@ export default function Login() {
 
   const fill = (account) => setForm({ email: account.email, password: account.password });
 
+  useEffect(() => {
+    const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+
+    if (!clientId) {
+      console.warn('Google Sign-In: Client ID not configured');
+      return;
+    }
+
+    if (!clientId.endsWith('.apps.googleusercontent.com')) {
+      console.warn('Google Sign-In: Invalid Client ID format');
+      return;
+    }
+
+    const initGoogleButton = async () => {
+      try {
+        await googleGsiPromise;
+
+        if (!window.google?.accounts?.id) {
+          throw new Error('Google API not available after script load');
+        }
+
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: (response) => {
+            setCredentialReceived(true);
+            setError('');
+          },
+        });
+
+        const button = document.getElementById('google-signin-btn');
+        if (!button) {
+          console.error('Google Sign-In: Button container not found');
+          return;
+        }
+
+        window.google.accounts.id.renderButton(button, {
+          theme: 'outline',
+          size: 'standard',
+          text: 'signin_with',
+          shape: 'rectangle',
+        });
+      } catch (e) {
+        console.error('Google Sign-In initialization failed:', e);
+      }
+    };
+
+    initGoogleButton();
+  }, []);
+
   return (
     <div className="auth-page">
       <div className="auth-card">
@@ -50,6 +111,16 @@ export default function Login() {
         <p className="auth-sub">Access the environmental dashboard.</p>
 
         {error && <div className="banner banner-error mb-14">{error}</div>}
+
+        {credentialReceived && (
+          <p className="banner banner-success mb-14">
+            Google credential received. EcoWatch backend integration is pending.
+          </p>
+        )}
+
+        {/* Google Sign-In button - always render for GIS initialization */}
+        {/* Google Identity Services will replace this empty button with actual UI */}
+        <button id="google-signin-btn" type="button"></button>
 
         <form onSubmit={submit} noValidate>
           <div className="form-field">
@@ -80,6 +151,16 @@ export default function Login() {
             {busy ? <Spinner label="Signing in…" /> : 'Sign in'}
           </button>
         </form>
+
+        <p className="hint or-divider">or</p>
+
+        {!credentialReceived && (
+          <>
+            {/* Google Sign-In button - always render for GIS initialization */}
+            {/* Google Identity Services will replace this empty button with actual UI */}
+            <button id="google-signin-btn" type="button"></button>
+          </>
+        )}
 
         <div className="demo-box mt-18">
           <p className="demo-title">Demo accounts (click to fill)</p>

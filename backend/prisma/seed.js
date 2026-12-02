@@ -6,14 +6,21 @@ async function seedRoles() {
   const roles = ['ADMIN', 'OPERATOR', 'VIEWER'];
 
   for (const roleName of roles) {
-    await prisma.role.upsert({
-      where: { name: roleName },
-      update: {},
-      create: {
-        name: roleName,
-        description: `User role: ${roleName}`
+    try {
+      await prisma.role.create({
+        data: {
+          name: roleName,
+          description: `User role: ${roleName}`
+        }
+      });
+      console.log(`Created role: ${roleName}`);
+    } catch (error) {
+      if (error.code === 'P2002') {
+        console.log(`Role ${roleName} already exists`);
+      } else {
+        throw error;
       }
-    });
+    }
   }
 }
 
