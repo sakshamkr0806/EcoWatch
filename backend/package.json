@@ -13,7 +13,8 @@
     "test": "node tests/auth.test.js && node tests/alerts.test.js && node tests/measurements.test.js && node tests/reports.test.js && node tests/stations.test.js && node tests/summary.test.js && node tests/security.test.js",
     "prisma:validate": "prisma validate",
     "prisma:format": "prisma format",
-    "prisma:generate": "prisma generate"
+    "prisma:generate": "prisma generate",
+    "db:seed": "node prisma/seed.js"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^6.19.3",
