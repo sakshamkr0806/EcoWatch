@@ -105,6 +105,10 @@ export function getWQIColor(wqi) {
 }
 
 // Gauge zones: cumulative upper limits for each coloured band.
+// The gauge draws 0 → max left-to-right, so the bands must be ascending.
+// WQI_SCALE is authored best→worst and has to be reordered here.
 export function wqiZones() {
-  return WQI_SCALE.map((z) => ({ limit: z.max, color: z.color }));
+  return [...WQI_SCALE]
+    .sort((a, b) => a.min - b.min)
+    .map((z) => ({ limit: z.max, color: z.color }));
 }

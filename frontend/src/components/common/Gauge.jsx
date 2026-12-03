@@ -24,18 +24,31 @@ export default function Gauge({ value, max = 100, zones = [], label = '', catego
   const needleDeg = 180 + frac * 180; // 180° = far left, 360° = far right
   const needleTip = polar(cx, cy, R - 30, needleDeg);
 
+  // Bands are cumulative from 0 upward. Callers may author `zones` in any
+  // order (WQI_SCALE is best→worst), so normalise first — a descending list
+  // makes the arc endpoints run backwards and the bands render garbled.
+  const bands = zones
+    .filter((z) => Number.isFinite(z?.limit))
+    .sort((a, b) => a.limit - b.limit);
+
+  const angleFor = (v) => 180 + (Math.min(Math.max(v, 0), max) / max) * 180;
+
   let prev = 0;
   return (
     <div className="gauge-wrap">
       <svg viewBox={`0 0 ${W} ${H}`} className="gauge-svg" role="img" aria-label={`${label} gauge showing ${Math.round(value)}`}>
-        {zones.map((zone, i) => {
-          const a0 = 180 + (prev / max) * 180;
-          const a1 = 180 + (zone.limit / max) * 180;
-          prev = zone.limit;
+        {/* Neutral track so the gauge always reads as a full semicircle. */}
+        <path d={arcPath(cx, cy, R, 180, 360)} stroke="#e4eae6" strokeWidth="16" fill="none" strokeLinecap="butt" />
+        {bands.map((zone, i) => {
+          const a0 = angleFor(prev);
+          const a1 = angleFor(zone.limit);
+          prev = Math.max(prev, zone.limit);
+          if (!(a1 > a0)) return null; // zero/negative width band
+          const inset = a1 - a0 > 2 ? 0.8 : 0; // only pad bands wide enough to survive it
           return (
             <path
               key={i}
-              d={arcPath(cx, cy, R, a0 + 0.8, a1 - 0.8)}
+              d={arcPath(cx, cy, R, a0 + inset, a1 - inset)}
               stroke={zone.color}
               strokeWidth="16"
               fill="none"

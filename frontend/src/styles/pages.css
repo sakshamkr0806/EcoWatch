@@ -27,12 +27,13 @@
   gap: 8px;
 }
 
+/* Intentionally not uppercased: the label holds chemical symbols (pH), and
+   text-transform would turn them into "PH". */
 .param-name {
   font-size: 13px;
   font-weight: 700;
   color: var(--text-soft);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
 }
 
 .param-value {
@@ -86,12 +87,14 @@
 }
 
 /* ---------- measurements ---------- */
+/* Two columns only when the right-hand 6-column table has room to breathe;
+   below that the form stacks above a full-width table. */
 .measurements-grid {
   grid-template-columns: minmax(320px, 420px) 1fr;
   align-items: start;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .measurements-grid {
     grid-template-columns: 1fr;
   }
@@ -127,6 +130,7 @@
 
 .report-export {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

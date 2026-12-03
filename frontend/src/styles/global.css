@@ -53,6 +53,11 @@ button {
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
   white-space: nowrap;
+  text-decoration: none; /* .btn is often applied to <a>/<Link>; never underline */
+}
+
+.btn:hover {
+  text-decoration: none;
 }
 
 .btn:disabled {
@@ -185,8 +190,17 @@ textarea.input {
   gap: 14px;
 }
 
+/* Wrapper around a label + control + optional error. Margins are applied by
+   the surrounding grid gap or an explicit utility (mt-14), not by this rule. */
+.form-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0; /* grid children default to min-width:auto and can overflow */
+}
+
 .form-field-btn {
   display: flex;
+  flex-direction: row;
   align-items: flex-end;
 }
 
@@ -232,6 +246,7 @@ textarea.input {
 /* ---------- chips (filters) ---------- */
 .chip-row {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -261,10 +276,14 @@ textarea.input {
 /* ---------- tables ---------- */
 .table-wrap {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .data-table {
   width: 100%;
+  /* Keep columns legible instead of crushing them; .table-wrap scrolls. */
+  min-width: 560px;
   border-collapse: collapse;
   font-size: 13.5px;
 }
@@ -320,6 +339,11 @@ textarea.input {
 .banner-error { background: var(--danger-light); color: #b91c1c; }
 
 /* ---------- misc utilities ---------- */
+/* Escape hatch for the all-caps table headers / labels: chemical symbols
+   (pH, NO₂…) must not be force-uppercased. */
+.keep-case {
+  text-transform: none;
+}
 .muted { color: var(--text-soft); }
 .text-center { text-align: center; }
 .text-green { color: var(--primary); }
@@ -351,8 +375,15 @@ textarea.input {
   .grid-4 { grid-template-columns: repeat(2, 1fr); }
 }
 
+/* The dashboard split (2fr/1fr) needs real width to stay readable while the
+   248px sidebar is still on screen, so it collapses earlier than .form-grid. */
+@media (max-width: 1000px) {
+  .dash-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 900px) {
-  .dash-grid,
   .form-grid {
     grid-template-columns: 1fr;
   }
