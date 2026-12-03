@@ -14,4 +14,11 @@ export const authService = {
     // Backend: POST /api/auth/register -> { user, token }
     return request('/auth/register', { method: 'POST', body: payload });
   },
+
+  async googleLogin(idToken) {
+    if (USE_MOCKS) return null;
+    // Backend: POST /api/auth/google -> { user, token }
+    const result = await request('/auth/google', { method: 'POST', body: { idToken } });
+    return result;
+  },
 };

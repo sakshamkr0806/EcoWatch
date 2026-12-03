@@ -1,4 +1,18 @@
-import { useState } from 'react';
+import { jwtDecode } from 'jwt-decode';
+import { useState, useEffect } from 'react';
+
+// Load Google Identity Services script once globally (React StrictMode safe)
+const googleGsiPromise = (() => {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Failed to load Google Identity Services'));
+    document.body.appendChild(script);
+  });
+})();
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Icon from '../components/common/Icons';
@@ -11,15 +25,13 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function Login() {
-  const { user, login } = useAuth();
+  const { login, googleLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-
-  // Already signed in? Go to the dashboard.
-  if (user) return <Navigate to="/" replace />;
+  const [credentialReceived, setCredentialReceived] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -37,6 +49,81 @@ export default function Login() {
 
   const fill = (account) => setForm({ email: account.email, password: account.password });
 
+  useEffect(() => {
+    const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+
+    if (!clientId) {
+      console.warn('Google Sign-In: Client ID not configured');
+      return;
+    }
+
+    if (!clientId.endsWith('.apps.googleusercontent.com')) {
+      console.warn('Google Sign-In: Invalid Client ID format');
+      return;
+    }
+
+    const renderGoogleButton = async () => {
+      try {
+        await googleGsiPromise;
+
+        if (!window.google?.accounts?.id) {
+          throw new Error('Google API not available after script load');
+        }
+
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: handleGoogleSignIn,
+        });
+
+        const button = document.getElementById('google-signin-btn');
+        if (!button) {
+          console.error('Google Sign-In: Button container not found');
+          return;
+        }
+
+        await window.google.accounts.id.renderButton(button, {
+          theme: 'outline',
+          size: 'standard',
+          text: 'signin_with',
+          shape: 'rectangle',
+        });
+      } catch (e) {
+        console.error('Google Sign-In initialization failed:', e);
+      }
+    };
+
+    renderGoogleButton();
+  }, []);
+
+  const handleGoogleSignIn = async (googleResponse) => {
+    try {
+      setError('');
+      setCredentialReceived(true);
+
+      const idToken = googleResponse.credential;
+      if (!idToken) {
+        throw new Error('No credential received from Google');
+      }
+
+      const payload = jwtDecode(idToken);
+      const accountName = payload.name || 'Google Account';
+
+      try {
+        const result = await googleLogin(idToken);
+        if (result) {
+          navigate(location.state?.from || '/', { replace: true });
+        }
+      } catch (err) {
+        console.error('Backend Google authentication failed:', err);
+        setError(`Authentication with ${accountName} failed. This usually means your account isn't configured yet.`);
+      }
+    } catch (err) {
+      setError(err.message || 'Google Sign-In failed');
+    } finally {
+      setCredentialReceived(false);
+    }
+  };
+
   return (
     <div className="auth-page">
       <div className="auth-card">
@@ -48,8 +135,6 @@ export default function Login() {
 
         <h2 className="auth-title">Sign in</h2>
         <p className="auth-sub">Access the environmental dashboard.</p>
-
-        {error && <div className="banner banner-error mb-14">{error}</div>}
 
         <form onSubmit={submit} noValidate>
           <div className="form-field">
@@ -79,9 +164,14 @@ export default function Login() {
           <button type="submit" className="btn btn-primary btn-block mt-18" disabled={busy}>
             {busy ? <Spinner label="Signing in…" /> : 'Sign in'}
           </button>
-        </form>
 
-        <div className="demo-box mt-18">
+          <div className="divider text-center" style={{ minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>or</div>
+
+          <div id="google-signin-btn" className="google-signin-container" style={{ minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          </div>
+        </form>
+        <br></br>
+        <div className="demo-box mb-14">
           <p className="demo-title">Demo accounts (click to fill)</p>
           <div className="demo-row">
             {DEMO_ACCOUNTS.map((a) => (

@@ -8,9 +8,323 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
-// ============================================================================
-// ENUM TYPES (These must be placed before model definitions)
-// ============================================================================
+model country {
+  id     String  @id @default(uuid())
+  name   String  @unique
+  states State[]
+}
+
+model State {
+  id        String     @id @default(uuid())
+  countryid String
+  name      String     @unique
+  code      String?    @unique
+  type      statetype
+  country   country    @relation(fields: [countryid], references: [id])
+  districts district[]
+}
+
+model district {
+  id                 String              @id @default(uuid())
+  stateid            String
+  name               String              @unique
+  code               String?
+  state              State               @relation(fields: [stateid], references: [id])
+  monitoringstations monitoringstation[]
+}
+
+model monitoringstation {
+  id                 String              @id @default(uuid())
+  districtid         String
+  stationcode        String              @unique
+  name               String
+  stationtype        stationtype         @default(AIR)
+  latitude           Decimal
+  longitude          Decimal
+  locality           String?
+  address            String?
+  postalcode         String?
+  status             stationstatus       @default(ACTIVE)
+  installedat        DateTime?
+  createdat          DateTime            @default(now())
+  updatedat          DateTime
+  alerts             Alert[]
+  indexresults       IndexResult[]
+  stationassignments StationAssignment[]
+  measurements       measurement[]
+  districts          district            @relation(fields: [districtid], references: [id])
+}
+
+model unit {
+  id          String      @id @default(uuid())
+  code        String      @unique
+  displayname String
+  symbol      String
+  parameters  parameter[]
+}
+
+model parameter {
+  id                  String               @id @default(uuid())
+  code                String               @unique
+  name                String
+  domain              parameterdomain      @default(AIR)
+  unitid              String
+  description         String?
+  isactive            Boolean              @default(true)
+  indexresults        IndexResult[]        @relation("fk_index_result_limiting_param")
+  wqiparameterconfigs WQIParameterConfig[] @relation("fk_parameter_wqiconfig")
+  alertRules          alertRule[]
+  aqibreakpoints      aqibreakpoint[]      @relation("fk_parameter_aqi_breakpoint")
+  measurements        measurement[]        @relation("fk_parameter_measurement")
+  units               unit                 @relation(fields: [unitid], references: [id])
+}
+
+model User {
+  id                         String              @id @default(uuid())
+  email                      String              @unique
+  password                   String?
+  fullname                   String?
+  avatarurl                  String?
+  isactive                   Boolean             @default(true)
+  createdat                  DateTime            @default(now())
+  updatedat                  DateTime
+  resolvedAlerts             Alert[]             @relation("alert_resolvedByUser")
+  auditlogs                  AuditLog[]
+  uploadedBatches            MeasurementBatch[]
+  assignedStationAssignments StationAssignment[] @relation("station_assignment_assigner")
+  stationassignments         StationAssignment[]
+  assignedUserRoles          UserRoles[]         @relation("user_role_assigner")
+  userroles                  UserRoles[]         @relation("user_role_assignments")
+  recordedMeasurements       measurement[]       @relation("fk_measurement_user")
+  oauthaccounts              oauthaccount[]
+  acknowledgedAlerts         Alert[]             @relation("alert_acknowledgedByUser")
+}
+
+/// OAuth account links (for provider-based authentication)
+model oauthaccount {
+  id                String   @id @default(uuid())
+  userid            String
+  provider          String   @default("GOOGLE") @db.VarChar(32)
+  provideraccountid String
+  createdat         DateTime
+  users             User     @relation(fields: [userid], references: [id], onDelete: Cascade)
+
+  @@unique([provider, provideraccountid])
+}
+
+/// Role definition table
+model Role {
+  id          String      @id @default(uuid())
+  name        UserRole
+  description String?
+  userroles   UserRoles[]
+}
+
+/// Many-to-many join table for User-Role assignments
+model UserRoles {
+  id               String   @id @default(uuid())
+  userid           String
+  roleid           String
+  assignedat       DateTime @default(now())
+  assignedbyuserid String?
+  assignedby       User?    @relation("user_role_assigner", fields: [assignedbyuserid], references: [id])
+  role             Role     @relation(fields: [roleid], references: [id])
+  user             User     @relation("user_role_assignments", fields: [userid], references: [id])
+
+  @@unique([userid, roleid])
+}
+
+/// Many-to-many join table for Station-User assignments
+model StationAssignment {
+  id               String            @id @default(uuid())
+  userid           String
+  stationid        String
+  assignedbyuserid String?
+  assignedat       DateTime          @default(now())
+  endedat          DateTime?
+  assignedby       User?             @relation("station_assignment_assigner", fields: [assignedbyuserid], references: [id])
+  stations         monitoringstation @relation(fields: [stationid], references: [id])
+  users            User              @relation(fields: [userid], references: [id])
+}
+
+model IndexMethodVersion {
+  id                      String                   @id @default(uuid())
+  indextype               indextype
+  version                 String
+  methodname              String
+  description             String?
+  referenceurl            String?
+  isactive                Boolean                  @default(false)
+  createdat               DateTime
+  indexcategorythresholds IndexCategoryThreshold[]
+  indexresults            IndexResult[]
+  wqiparameterconfig      WQIParameterConfig[]     @relation("fk_wqi_method")
+  aqibreakpoints          aqibreakpoint[]          @relation("fk_method_aqi")
+}
+
+model IndexCategoryThreshold {
+  id              String             @id @default(uuid())
+  methodversionid String
+  category        String
+  minimumvalue    Decimal
+  maximumvalue    Decimal?
+  displayorder    Int
+  methodversions  IndexMethodVersion @relation(fields: [methodversionid], references: [id])
+}
+
+model aqibreakpoint {
+  id                String             @id @default(uuid())
+  methodversionid   String
+  parameterid       String
+  averagingperiod   String
+  concentrationlow  Decimal
+  concentrationhigh Decimal
+  indexlow          Int
+  indexhigh         Int
+  methodversions    IndexMethodVersion @relation("fk_method_aqi", fields: [methodversionid], references: [id])
+  parameters        parameter          @relation("fk_parameter_aqi_breakpoint", fields: [parameterid], references: [id])
+}
+
+model alertRule {
+  id                 String        @id @default(uuid())
+  code               String        @unique
+  name               String
+  ruletype           alertRuletype
+  parameterid        String?
+  comparisonoperator String?
+  thresholdvalue     Decimal?
+  severity           alertseverity @default(HIGH)
+  cooldownminutes    Int           @default(0)
+  isenabled          Boolean       @default(true)
+  createdat          DateTime      @default(now())
+  alerts             Alert[]       @relation("fk_alert_rule")
+  parameter          parameter?    @relation(fields: [parameterid], references: [id])
+}
+
+/// Alert model
+model Alert {
+  id                 String            @id @default(uuid())
+  ruleid             String?
+  stationid          String
+  measurementid      String?
+  indexresultid      String?
+  title              String
+  message            String
+  severity           alertseverity     @default(HIGH)
+  status             alertstatus       @default(OPEN)
+  dedupekey          String            @unique
+  createdat          DateTime          @default(now())
+  acknowledgedat     DateTime?
+  resolvedat         DateTime?
+  resolvedbyuserid   String?
+  indexresults       IndexResult?      @relation(fields: [indexresultid], references: [id])
+  measurements       measurement?      @relation("fk_alert_measurement", fields: [measurementid], references: [id])
+  resolvedByUser     User?             @relation("alert_resolvedByUser", fields: [resolvedbyuserid], references: [id])
+  rules              alertRule?        @relation("fk_alert_rule", fields: [ruleid], references: [id])
+  stations           monitoringstation @relation(fields: [stationid], references: [id])
+  acknowledgedByUser User[]            @relation("alert_acknowledgedByUser")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  actoruserid String?
+  action      String
+  entitytype  String
+  entityid    String?
+  oldvalues   Json?
+  newvalues   Json?
+  createdat   DateTime
+  actors      User?    @relation(fields: [actoruserid], references: [id])
+}
+
+model measurement {
+  id                      String                   @id @default(uuid())
+  stationid               String
+  parameterid             String
+  value                   Decimal
+  measuredat              DateTime
+  source                  measurementsource        @default(MANUAL)
+  validationstatus        validationstatus         @default(ACCEPTED)
+  recordedbyuserid        String?
+  batchid                 String?
+  sourcerecordid          String?
+  validationnote          String?
+  createdat               DateTime                 @default(now())
+  alerts                  Alert[]                  @relation("fk_alert_measurement")
+  indexresultmeasurements IndexResultMeasurement[]
+  batch                   MeasurementBatch?        @relation(fields: [batchid], references: [id])
+  parameters              parameter                @relation("fk_parameter_measurement", fields: [parameterid], references: [id])
+  recordedByUser          User?                    @relation("fk_measurement_user", fields: [recordedbyuserid], references: [id])
+  stations                monitoringstation        @relation(fields: [stationid], references: [id])
+}
+
+/// Index result (computed AQI/WQI value)
+model IndexResult {
+  id                      String                     @id @default(uuid())
+  stationid               String
+  methodversionid         String
+  parameterid             String?
+  value                   Decimal?
+  category                String?
+  limitingparameterid     String?
+  datastatus              datastatus                 @default(SUFFICIENT)
+  periodstart             DateTime
+  periodend               DateTime
+  calculatedat            DateTime
+  alerts                  Alert[]
+  parameters              parameter?                 @relation("fk_index_result_limiting_param", fields: [limitingparameterid], references: [id])
+  methodversions          IndexMethodVersion         @relation(fields: [methodversionid], references: [id])
+  stations                monitoringstation          @relation(fields: [stationid], references: [id])
+  indexresultmeasurements IndexResultMeasurement[]
+  indexresultwqiconfigs   WQIParameterConfigResult[]
+}
+
+/// Junction table for linking measurements to index results (for multi-parameter indices)
+model IndexResultMeasurement {
+  indexresultid String
+  measurementid String
+  indexresults  IndexResult @relation(fields: [indexresultid], references: [id])
+  measurements  measurement @relation(fields: [measurementid], references: [id])
+
+  @@id([indexresultid, measurementid])
+}
+
+/// Measurement batch for bulk imports
+model MeasurementBatch {
+  id               String        @id @default(uuid())
+  uploadedbyuserid String
+  filename         String
+  status           importstatus  @default(PENDING)
+  totalrows        Int           @default(0)
+  acceptedrows     Int           @default(0)
+  rejectedrows     Int           @default(0)
+  createdat        DateTime      @default(now())
+  completedat      DateTime?
+  uploaders        User          @relation(fields: [uploadedbyuserid], references: [id])
+  measurements     measurement[]
+}
+
+model WQIParameterConfig {
+  id                 String                     @id @default(uuid())
+  methodversionid    String
+  parameterid        String
+  standardvalue      Decimal
+  idealvalue         Decimal
+  weight             Decimal
+  methodversions     IndexMethodVersion         @relation("fk_wqi_method", fields: [methodversionid], references: [id])
+  parameters         parameter                  @relation("fk_parameter_wqiconfig", fields: [parameterid], references: [id])
+  indexresultconfigs WQIParameterConfigResult[] @relation("fk_parameter_config")
+}
+
+/// Junction table for linking WQI parameter configurations to IndexResults
+model WQIParameterConfigResult {
+  configid           String
+  indexresultid      String
+  wqiparameterconfig WQIParameterConfig @relation("fk_parameter_config", fields: [configid], references: [id])
+  indexresults       IndexResult        @relation(fields: [indexresultid], references: [id])
+
+  @@id([configid, indexresultid])
+}
 
 enum stationtype {
   AIR
@@ -33,6 +347,7 @@ enum stationstatus {
 enum UserRole {
   ADMIN
   OPERATOR
+  VIEWER
 }
 
 enum parameterdomain {
@@ -102,407 +417,4 @@ enum importstatus {
   COMPLETED
   FAILED
   PARTIAL
-}
-
-// ============================================================================
-// GEOGRAPHIC TABLES (PostgreSQL Geography Types)
-// ============================================================================
-
-model country {
-  id   String @id @default(uuid())
-  name String @unique
-  // Note: This is a geography field in PostgreSQL, but mapped as String here
-  // The actual geometry is handled by PG native types
-
-  states State[]
-}
-
-model State {
-  id         String    @id @default(uuid())
-  countryid  String
-  name       String    @unique
-  code       String?   @unique
-  type       statetype
-
-  country   country    @relation(fields: [countryid], references: [id])
-  districts district[]
-}
-
-model district {
-  id      String  @id @default(uuid())
-  stateid String
-  name    String  @unique
-  code    String?
-
-  state               State                 @relation(fields: [stateid], references: [id])
-  monitoringstations monitoringstation[]
-}
-
-// ============================================================================
-// MONITORING STATION TABLE
-// ============================================================================
-
-model monitoringstation {
-  id          String        @id @default(uuid())
-  districtid  String
-  stationcode String        @unique
-  name        String
-  stationtype stationtype   @default(AIR)
-  latitude    Decimal
-  longitude   Decimal
-  locality    String?
-  address     String?
-  postalcode  String?
-  status      stationstatus @default(ACTIVE)
-  installedat DateTime?
-  createdat   DateTime      @default(now())
-  updatedat   DateTime
-
-  districts          district           @relation(fields: [districtid], references: [id])
-  alerts             Alert[]
-  indexresults       IndexResult[]
-  measurements       measurement[]
-  stationassignments StationAssignment[]
-}
-
-// ============================================================================
-// UNIT TABLE
-// ============================================================================
-
-model unit {
-  id          String @id @default(uuid())
-  code        String @unique
-  displayname String
-  symbol      String
-
-  parameters parameter[]
-}
-
-// ============================================================================
-// PARAMETER TABLE (for air/water quality parameters)
-// ============================================================================
-
-model parameter {
-  id          String          @id @default(uuid())
-  code        String          @unique
-  name        String
-  domain      parameterdomain @default(AIR)
-  unitid      String
-  description String?
-  isactive    Boolean         @default(true)
-
-  /// One-to-many: Parameters can have multiple AQI breakpoints
-  aqibreakpoints aqibreakpoint[] @relation("fk_parameter_aqi_breakpoint")
-
-  /// One-to-many: Parameter can be the limiting parameter for index results
-  indexresults IndexResult[] @relation("fk_index_result_limiting_param")
-
-  /// One-to-many: Parameters produce measurements
-  measurements measurement[] @relation("fk_parameter_measurement")
-
-  units               unit              @relation(fields: [unitid], references: [id])
-  /// One-to-many: Multiple WQI parameter configs can reference the same parameter
-  wqiparameterconfigs WQIParameterConfig[] @relation("fk_parameter_wqiconfig")
-  alertRules          alertRule[]
-}
-
-// ============================================================================
-// USER & AUTHENTICATION TABLES
-// ============================================================================
-
-model User {
-  id        String   @id @default(uuid())
-  email     String   @unique
-  password  String?
-  fullname  String?
-  avatarurl String?
-  isactive  Boolean  @default(true)
-  createdat DateTime @default(now())
-  updatedat DateTime
-
-  oauthaccounts      oauthaccount[]
-  userroles          UserRoles[]         @relation("user_role_assignments")
-  assignedUserRoles  UserRoles[]         @relation("user_role_assigner")
-  stationassignments StationAssignment[]
-  assignedStationAssignments StationAssignment[] @relation("station_assignment_assigner")
-  auditlogs          AuditLog[]
-
-  /// Admin users can acknowledge alerts (many-to-many)
-  acknowledgedAlerts Alert[] @relation("alert_acknowledgedByUser")
-
-  /// Operator users can resolve alerts (one-to-many, nullable)
-  resolvedAlerts Alert[] @relation("alert_resolvedByUser")
-
-  recordedMeasurements measurement[]      @relation("fk_measurement_user")
-  uploadedBatches      MeasurementBatch[]
-}
-
-/// OAuth account links (for provider-based authentication)
-model oauthaccount {
-  id                String   @id @default(uuid())
-  userid            String
-  provider          String   @default("GOOGLE") @db.VarChar(32)
-  provideraccountid String
-  createdat         DateTime
-
-  users User @relation(fields: [userid], references: [id], onDelete: Cascade)
-
-  @@unique([provider, provideraccountid])
-}
-
-/// Role definition table
-model Role {
-  id          String   @id @default(uuid())
-  name        UserRole
-  description String?
-
-  userroles UserRoles[]
-}
-
-/// Many-to-many join table for User-Role assignments
-model UserRoles {
-  id               String   @id @default(uuid())
-  userid           String
-  roleid           String
-  assignedat       DateTime @default(now())
-  assignedbyuserid String?
-
-  user       User  @relation("user_role_assignments", fields: [userid], references: [id])
-  role       Role  @relation(fields: [roleid], references: [id])
-  assignedby User? @relation("user_role_assigner", fields: [assignedbyuserid], references: [id])
-
-  @@unique([userid, roleid])
-}
-
-/// Many-to-many join table for Station-User assignments
-model StationAssignment {
-  id               String    @id @default(uuid())
-  userid           String
-  stationid        String
-  assignedbyuserid String?
-  assignedat       DateTime  @default(now())
-  endedat          DateTime?
-
-  stations monitoringstation @relation(fields: [stationid], references: [id])
-  users    User              @relation(fields: [userid], references: [id])
-  assignedby User?           @relation("station_assignment_assigner", fields: [assignedbyuserid], references: [id])
-}
-
-// ============================================================================
-// AQI/WQI BREAKPOINTS & CONFIGURATIONS
-// ============================================================================
-
-model IndexMethodVersion {
-  id           String    @id @default(uuid())
-  indextype    indextype
-  version      String
-  methodname   String
-  description  String?
-  referenceurl String?
-  isactive     Boolean   @default(false)
-  createdat    DateTime
-
-  aqibreakpoints          aqibreakpoint[]          @relation("fk_method_aqi")
-  indexcategorythresholds IndexCategoryThreshold[]
-  indexresults            IndexResult[]
-  wqiparameterconfig      WQIParameterConfig[] @relation("fk_wqi_method")
-}
-
-model IndexCategoryThreshold {
-  id              String   @id @default(uuid())
-  methodversionid String
-  category        String
-  minimumvalue    Decimal
-  maximumvalue    Decimal?
-  displayorder    Int
-
-  methodversions IndexMethodVersion @relation(fields: [methodversionid], references: [id])
-}
-
-model aqibreakpoint {
-  id                String  @id @default(uuid())
-  methodversionid   String
-  parameterid       String
-  averagingperiod   String
-  concentrationlow  Decimal
-  concentrationhigh Decimal
-  indexlow          Int
-  indexhigh         Int
-
-  methodversions IndexMethodVersion @relation("fk_method_aqi", fields: [methodversionid], references: [id])
-  parameters     parameter          @relation("fk_parameter_aqi_breakpoint", fields: [parameterid], references: [id])
-}
-
-// ============================================================================
-// ALERT SYSTEM TABLES
-// ============================================================================
-
-model alertRule {
-  id                 String        @id @default(uuid())
-  code               String        @unique
-  name               String
-  ruletype           alertRuletype
-  parameterid        String?
-  comparisonoperator String?
-  thresholdvalue     Decimal?
-  severity           alertseverity @default(HIGH)
-  cooldownminutes    Int           @default(0)
-  isenabled          Boolean       @default(true)
-  createdat          DateTime      @default(now())
-
-  parameter parameter? @relation(fields: [parameterid], references: [id])
-  alerts    Alert[]     @relation("fk_alert_rule")
-}
-
-/// Alert model
-model Alert {
-  id               String        @id @default(uuid())
-  ruleid           String?
-  stationid        String
-  measurementid    String?
-  indexresultid    String?
-  title            String
-  message          String
-  severity         alertseverity @default(HIGH)
-  status           alertstatus   @default(OPEN)
-  dedupekey        String        @unique
-  createdat        DateTime      @default(now())
-  acknowledgedat   DateTime?
-  resolvedat       DateTime?
-  resolvedbyuserid String?
-
-  /// Alert model - User can acknowledge alerts (many-to-many), operator resolves (one-to-many)
-  stations monitoringstation @relation(fields: [stationid], references: [id])
-  rules    alertRule?        @relation("fk_alert_rule", fields: [ruleid], references: [id])
-
-  /// Measurement that triggered this alert
-  measurements measurement? @relation("fk_alert_measurement", fields: [measurementid], references: [id])
-
-  /// Index result that triggered this alert
-  indexresults IndexResult? @relation(fields: [indexresultid], references: [id])
-
-  /// User acknowledged this alert (many-to-many relation, opposite of Alert.acknowledgedByUser)
-  acknowledgedByUser User[] @relation("alert_acknowledgedByUser")
-
-  /// Operator resolved this alert (one-to-many, nullable)
-  resolvedByUser User? @relation("alert_resolvedByUser", fields: [resolvedbyuserid], references: [id])
-}
-
-model AuditLog {
-  id          String   @id @default(uuid())
-  actoruserid String?
-  action      String
-  entitytype  String
-  entityid    String?
-  oldvalues   Json?
-  newvalues   Json?
-  createdat   DateTime
-
-  actors User? @relation(fields: [actoruserid], references: [id])
-}
-
-// ============================================================================
-// MEASUREMENT & INDEX RESULT TABLES
-// ============================================================================
-
-model measurement {
-  id               String            @id @default(uuid())
-  stationid        String
-  parameterid      String
-  value            Decimal
-  measuredat       DateTime
-  source           measurementsource @default(MANUAL)
-  validationstatus validationstatus  @default(ACCEPTED)
-  recordedbyuserid String?
-  batchid          String?
-  sourcerecordid   String?
-  validationnote   String?
-  createdat        DateTime          @default(now())
-
-  stations   monitoringstation @relation(fields: [stationid], references: [id])
-  parameters parameter         @relation("fk_parameter_measurement", fields: [parameterid], references: [id])
-
-  recordedByUser User? @relation("fk_measurement_user", fields: [recordedbyuserid], references: [id])
-  batch          MeasurementBatch? @relation(fields: [batchid], references: [id])
-
-  indexresultmeasurements IndexResultMeasurement[]
-  alerts                  Alert[]                  @relation("fk_alert_measurement")
-}
-
-/// Index result (computed AQI/WQI value)
-model IndexResult {
-  id                  String     @id @default(uuid())
-  stationid           String
-  methodversionid     String
-  parameterid         String?
-  value               Decimal?
-  category            String?
-  limitingparameterid String?
-  datastatus          datastatus @default(SUFFICIENT)
-  periodstart         DateTime
-  periodend           DateTime
-  calculatedat        DateTime
-
-  stations       monitoringstation  @relation(fields: [stationid], references: [id])
-  methodversions IndexMethodVersion @relation(fields: [methodversionid], references: [id])
-  parameters     parameter?         @relation("fk_index_result_limiting_param", fields: [limitingparameterid], references: [id])
-
-  indexresultmeasurements IndexResultMeasurement[]
-  alerts                  Alert[]
-  indexresultwqiconfigs   WQIParameterConfigResult[]
-}
-
-/// Junction table for linking measurements to index results (for multi-parameter indices)
-model IndexResultMeasurement {
-  indexresultid String
-  measurementid String
-
-  indexresults IndexResult @relation(fields: [indexresultid], references: [id])
-  measurements measurement @relation(fields: [measurementid], references: [id])
-
-  @@id([indexresultid, measurementid])
-}
-
-/// Measurement batch for bulk imports
-model MeasurementBatch {
-  id               String       @id @default(uuid())
-  uploadedbyuserid String
-  filename         String
-  status           importstatus @default(PENDING)
-  totalrows        Int          @default(0)
-  acceptedrows     Int          @default(0)
-  rejectedrows     Int          @default(0)
-  createdat        DateTime     @default(now())
-  completedat      DateTime?
-
-  uploaders User @relation(fields: [uploadedbyuserid], references: [id])
-  measurements measurement[]
-}
-
-// ============================================================================
-// WQI-SPECIFIC CONFIGURATIONS (Water Quality Index)
-// ============================================================================
-
-model WQIParameterConfig {
-  id              String  @id @default(uuid())
-  methodversionid String
-  parameterid     String
-  standardvalue   Decimal
-  idealvalue      Decimal
-  weight          Decimal
-
-  methodversions IndexMethodVersion @relation("fk_wqi_method", fields: [methodversionid], references: [id])
-  parameters     parameter          @relation("fk_parameter_wqiconfig", fields: [parameterid], references: [id])
-  indexresultconfigs WQIParameterConfigResult[] @relation("fk_parameter_config")
-}
-
-/// Junction table for linking WQI parameter configurations to IndexResults
-model WQIParameterConfigResult {
-  configid      String
-  indexresultid String
-
-  wqiparameterconfig WQIParameterConfig @relation(name: "fk_parameter_config", fields: [configid], references: [id])
-  indexresults       IndexResult         @relation(fields: [indexresultid], references: [id])
-
-  @@id([configid, indexresultid])
 }

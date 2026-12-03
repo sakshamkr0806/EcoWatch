@@ -1,10 +1,12 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const { OAuth2Client } = require('google-auth-library');
 const prisma = require('../config');
 const authMiddleware = require('../middleware/auth');
 
 const router = express.Router();
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 const TOKEN_LIFETIME = '7d';
 const ROLE_PRIORITY = ['ADMIN', 'OPERATOR'];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -17,6 +19,45 @@ function getJwtSecret() {
     throw new Error('JWT_SECRET is not configured');
   }
   return process.env.JWT_SECRET;
+}
+
+async function verifyGoogleIdToken(idToken) {
+  if (!GOOGLE_CLIENT_ID || !idToken) {
+    throw new Error('Missing client ID or id token');
+  }
+  
+  const ticket = await new OAuth2Client(GOOGLE_CLIENT_ID).verifyIdToken(idToken);
+  
+  const payload = { ...ticket.getPayload(), email: ticket.getPayload().email };
+  
+  if (payload.sub) {
+    payload.userId = payload.sub;
+  } else {
+    throw new Error('Invalid token: missing subject');
+  }
+
+  if (payload.iss !== 'https://accounts.google.com') {
+    throw new Error('Invalid token: invalid issuer');
+  }
+
+  const expectedAudience = process.env.GOOGLE_CLIENT_ID;
+  if (!payload.aud || payload.aud !== expectedAudience) {
+    throw new Error('Invalid token: invalid audience');
+  }
+
+  if (payload.exp && Date.now() / 1000 > payload.exp) {
+    throw new Error('Invalid token: expired');
+  }
+
+  if (!payload.email || typeof payload.email !== 'string') {
+    throw new Error('Invalid token: missing email claim');
+  }
+
+  if (payload.email_verified !== true) {
+    throw new Error('Invalid token: email not verified');
+  }
+
+  return payload;
 }
 
 function rolesForUser(user) {
@@ -46,7 +87,7 @@ function mapUniqueViolation(error) {
 }
 
 router.post('/register', async (req, res) => {
-  const { name, email, password } = req.body || {};
+  const { name: fullname, email, password } = req.body || {};
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!normalizedEmail || normalizedEmail.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(normalizedEmail)) {
     return res.status(400).json({ error: 'A valid email address (max 254 characters) is required' });
@@ -63,8 +104,8 @@ router.post('/register', async (req, res) => {
     }
 
     // Self-service registration is limited to the least-privileged canonical role.
-    const operatorRole = await prisma.role.findFirst({ where: { name: 'OPERATOR' } });
-    if (!operatorRole) {
+    const viewerRole = await prisma.role.findFirst({ where: { name: 'VIEWER' } });
+    if (!viewerRole) {
       return res.status(503).json({ error: 'Registration is not configured' });
     }
 
@@ -72,20 +113,20 @@ router.post('/register', async (req, res) => {
     const user = await prisma.$transaction(async (transaction) => {
       const createdUser = await transaction.user.create({
         data: {
-          fullname: typeof name === 'string' && name.trim() ? name.trim() : null,
+          fullname: typeof fullname === 'string' && fullname.trim() ? fullname.trim() : null,
           email: normalizedEmail,
           password: hashedPassword,
           updatedat: new Date(),
         },
       });
       await transaction.userRoles.create({
-        data: { userid: createdUser.id, roleid: operatorRole.id },
+        data: { userid: createdUser.id, roleid: viewerRole.id },
       });
       return createdUser;
     });
 
-    const token = issueToken(user, 'OPERATOR', jwtSecret);
-    return res.status(201).json({ ...publicUser(user, ['OPERATOR']), token });
+    const token = issueToken(user, 'VIEWER', jwtSecret);
+    return res.status(201).json({ ...publicUser(user, ['VIEWER']), token });
   } catch (error) {
     if (mapUniqueViolation(error)) {
       return res.status(409).json({ error: 'User already exists' });
@@ -132,6 +173,89 @@ router.post('/login', async (req, res) => {
     }
     console.error('Login failed:', error.message);
     return res.status(500).json({ error: 'Unable to log in' });
+  }
+});
+
+router.post('/google', async (req, res) => {
+  try {
+    const idToken = req.body.idToken;
+    if (!idToken || typeof idToken !== 'string') {
+      return res.status(400).json({ error: 'Id token is required' });
+    }
+
+    const payload = await verifyGoogleIdToken(idToken);
+    
+    const existingOAuthAccount = await prisma.oauthaccount.findUnique({
+      where: {
+        provider_provideraccountid: [payload.provider, payload.userId],
+      },
+    });
+
+    if (existingOAuthAccount) {
+      const user = await prisma.user.findUnique({
+        where: { id: existingOAuthAccount.userid },
+        include: { userroles: { include: { role: true } } },
+      });
+
+      if (!user || !user.isactive) {
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
+
+      const roles = rolesForUser(user);
+      const jwtSecret = getJwtSecret();
+      const token = issueToken(user, roles[0], jwtSecret);
+
+      return res.json({ ...publicUser(user, roles), token });
+    }
+
+    const existingUserByEmail = await prisma.user.findUnique({
+      where: { email: payload.email },
+      include: { userroles: { include: { role: true } } },
+    });
+
+    if (existingUserByEmail) {
+      return res.status(409).json({ error: 'Account already exists with this email' });
+    }
+
+    const viewerRole = await prisma.role.findFirst({ where: { name: 'VIEWER' } });
+    if (!viewerRole) {
+      return res.status(503).json({ error: 'Registration is not configured' });
+    }
+
+    const [user, oAuthAccount, userRole] = await prisma.$transaction([
+      prisma.user.create({
+        data: {
+          email: payload.email,
+          fullname: typeof payload.name === 'string' ? payload.name : null,
+          avatarurl: payload.picture || null,
+          isactive: true,
+          updatedat: new Date(),
+        },
+      }),
+      prisma.oauthaccount.create({
+        data: {
+          userid: user.id,
+          provider: payload.provider || 'GOOGLE',
+          provideraccountid: payload.userId,
+          createdat: new Date(),
+        },
+      }),
+      prisma.userRoles.create({
+        data: { userid: user.id, roleid: viewerRole.id, assignedat: new Date() },
+      }),
+    ]);
+
+    const roles = rolesForUser(user);
+    const jwtSecret = getJwtSecret();
+    const token = issueToken(user, roles[0], jwtSecret);
+
+    return res.status(201).json({ ...publicUser(user, roles), token });
+  } catch (error) {
+    if (error.message === 'JWT_SECRET is not configured') {
+      return res.status(500).json({ error: 'Authentication is not configured' });
+    }
+    console.error('Google sign-in failed:', error.message);
+    return res.status(500).json({ error: 'Unable to authenticate with Google' });
   }
 });
 
