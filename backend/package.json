@@ -13,7 +13,8 @@
     "test": "node tests/auth.test.js && node tests/alerts.test.js && node tests/measurements.test.js && node tests/reports.test.js && node tests/stations.test.js && node tests/summary.test.js && node tests/security.test.js",
     "prisma:validate": "prisma validate",
     "prisma:format": "prisma format",
-    "prisma:generate": "prisma generate"
+    "prisma:generate": "prisma generate",
+    "db:seed": "node prisma/seed.js"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^6.19.3",
@@ -23,6 +24,7 @@
     "dotenv": "^16.0.0",
     "express": "^4.22.3",
     "express-rate-limit": "^8.7.5",
+    "google-auth-library": "^9.15.1",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.0",
     "pg": "^8.23.1"

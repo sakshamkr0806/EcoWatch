@@ -33,6 +33,7 @@ enum stationstatus {
 enum UserRole {
   ADMIN
   OPERATOR
+  VIEWER
 }
 
 enum parameterdomain {
