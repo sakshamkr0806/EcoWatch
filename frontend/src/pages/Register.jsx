@@ -17,7 +17,7 @@ const googleGsiPromise = (() => {
 })();
 
 export default function Register() {
-  const { user, register } = useAuth();
+  const { user, register: authRegister, googleLogin } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
   const [errors, setErrors] = useState({});
@@ -55,9 +55,11 @@ export default function Register() {
           client_id: clientId,
           callback: (response) => {
             setCredentialReceived(true);
-            // Display development-only message, no token storage or navigation
-            setServerError(null);
-            setError('');
+            // Use the unified Google auth flow for both new and existing users
+            const result = googleLogin(response.credential);
+            if (result) {
+              navigate('/', { replace: true });
+            }
           },
         });
 
@@ -97,10 +99,10 @@ export default function Register() {
 
     setBusy(true);
     try {
-      await register({ name: form.name, email: form.email, password: form.password });
+      await authRegister({ name: form.name, email: form.email, password: form.password });
       navigate('/', { replace: true });
     } catch (err) {
-      setServerError(err.message);
+      setServerError(err.message || 'Registration failed');
     } finally {
       setBusy(false);
     }

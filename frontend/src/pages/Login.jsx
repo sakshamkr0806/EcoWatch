@@ -1,20 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-
-// Load Google Identity Services script once globally (React StrictMode safe)
-const googleGsiPromise = (() => {
-  if (window.google?.accounts?.id) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Failed to load Google Identity Services'));
-    document.body.appendChild(script);
-  });
-})();
-
 import Icon from '../components/common/Icons';
 import Spinner from '../components/common/Spinner';
 
@@ -25,7 +11,7 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, googleLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [form, setForm] = useState({ email: '', password: '' });
@@ -72,10 +58,7 @@ export default function Login() {
 
         window.google.accounts.id.initialize({
           client_id: clientId,
-          callback: (response) => {
-            setCredentialReceived(true);
-            setError('');
-          },
+          callback: handleGoogleSignIn,
         });
 
         const button = document.getElementById('google-signin-btn');
@@ -98,6 +81,20 @@ export default function Login() {
     initGoogleButton();
   }, []);
 
+  const handleGoogleSignIn = async (googleResponse) => {
+    try {
+      setError('');
+      const credential = googleResponse.credential;
+
+      const result = await googleLogin(credential);
+      if (result) {
+        navigate(location.state?.from || '/', { replace: true });
+      }
+    } catch (err) {
+      setError(err.message || 'Google Sign-In failed');
+    }
+  };
+
   return (
     <div className="auth-page">
       <div className="auth-card">
@@ -110,17 +107,13 @@ export default function Login() {
         <h2 className="auth-title">Sign in</h2>
         <p className="auth-sub">Access the environmental dashboard.</p>
 
-        {error && <div className="banner banner-error mb-14">{error}</div>}
-
-        {credentialReceived && (
-          <p className="banner banner-success mb-14">
-            Google credential received. EcoWatch backend integration is pending.
-          </p>
+        {!credentialReceived && (
+          <>
+            {/* Google Sign-In button - always render for GIS initialization */}
+            {/* Google Identity Services will replace this empty button with actual UI */}
+            <button id="google-signin-btn" type="button"></button>
+          </>
         )}
-
-        {/* Google Sign-In button - always render for GIS initialization */}
-        {/* Google Identity Services will replace this empty button with actual UI */}
-        <button id="google-signin-btn" type="button"></button>
 
         <form onSubmit={submit} noValidate>
           <div className="form-field">

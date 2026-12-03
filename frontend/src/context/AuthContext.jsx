@@ -30,6 +30,28 @@ export function AuthProvider({ children }) {
   const login = async (email, password) => persist(await authService.login(email, password));
   const register = async (payload) => persist(await authService.register(payload));
 
+  const googleLogin = async (idToken) => {
+    try {
+      const result = await authService.googleLogin(idToken);
+      if (result && result.token) {
+        return persist({ user: result.user, token: result.token });
+      }
+      throw new Error('Invalid Google response');
+    } catch (err) {
+      if (err.message.includes('409')) {
+        const error = new Error('Email already registered. Please sign in or create a new account.');
+        error.status = 409;
+        throw error;
+      }
+      if (err.message.includes('401') || err.message.includes('Invalid Google ID token')) {
+        const error = new Error('Google authentication failed.');
+        error.status = 401;
+        throw error;
+      }
+      throw err;
+    }
+  };
+
   const logout = () => {
     localStorage.removeItem(USER_KEY);
     localStorage.removeItem(TOKEN_KEY);
