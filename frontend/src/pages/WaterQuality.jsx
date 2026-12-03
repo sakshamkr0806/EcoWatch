@@ -158,7 +158,7 @@ export default function WaterQuality() {
                 <thead>
                   <tr>
                     <th>Time</th>
-                    <th>pH</th>
+                    <th><span className="keep-case">pH</span></th>
                     <th>DO (mg/L)</th>
                     <th>Turbidity (NTU)</th>
                     <th>TDS (ppm)</th>

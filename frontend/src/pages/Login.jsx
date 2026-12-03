@@ -1,18 +1,5 @@
 import { jwtDecode } from 'jwt-decode';
 import { useState, useEffect } from 'react';
-
-// Load Google Identity Services script once globally (React StrictMode safe)
-const googleGsiPromise = (() => {
-  if (window.google?.accounts?.id) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Failed to load Google Identity Services'));
-    document.body.appendChild(script);
-  });
-})();
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Icon from '../components/common/Icons';
@@ -23,6 +10,30 @@ const DEMO_ACCOUNTS = [
   { label: 'Operator', email: 'operator@ems.io', password: 'operator123' },
   { label: 'Viewer', email: 'viewer@ems.io', password: 'viewer123' },
 ];
+
+const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+const googleEnabled = GOOGLE_CLIENT_ID.endsWith('.apps.googleusercontent.com');
+
+// Injected lazily and cached: without this the Google script was fetched on
+// every page load even when sign-in was not configured (and failed offline).
+let gsiPromise = null;
+function loadGoogleGsi() {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (!gsiPromise) {
+    gsiPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => {
+        gsiPromise = null; // allow a retry on the next attempt
+        reject(new Error('Failed to load Google Identity Services'));
+      };
+      document.body.appendChild(script);
+    });
+  }
+  return gsiPromise;
+}
 
 export default function Login() {
   const { login, googleLogin } = useAuth();
@@ -50,28 +61,16 @@ export default function Login() {
   const fill = (account) => setForm({ email: account.email, password: account.password });
 
   useEffect(() => {
-    const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+    if (!googleEnabled) return;
+    let cancelled = false;
 
-    if (!clientId) {
-      console.warn('Google Sign-In: Client ID not configured');
-      return;
-    }
-
-    if (!clientId.endsWith('.apps.googleusercontent.com')) {
-      console.warn('Google Sign-In: Invalid Client ID format');
-      return;
-    }
-
-    const renderGoogleButton = async () => {
+    (async () => {
       try {
-        await googleGsiPromise;
-
-        if (!window.google?.accounts?.id) {
-          throw new Error('Google API not available after script load');
-        }
+        await loadGoogleGsi();
+        if (cancelled || !window.google?.accounts?.id) return;
 
         window.google.accounts.id.initialize({
-          client_id: clientId,
+          client_id: GOOGLE_CLIENT_ID,
           callback: handleGoogleSignIn,
         });
 
@@ -81,7 +80,7 @@ export default function Login() {
           return;
         }
 
-        await window.google.accounts.id.renderButton(button, {
+        window.google.accounts.id.renderButton(button, {
           theme: 'outline',
           size: 'standard',
           text: 'signin_with',
@@ -90,9 +89,12 @@ export default function Login() {
       } catch (e) {
         console.error('Google Sign-In initialization failed:', e);
       }
-    };
+    })();
 
-    renderGoogleButton();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleGoogleSignIn = async (googleResponse) => {
@@ -165,13 +167,16 @@ export default function Login() {
             {busy ? <Spinner label="Signing in…" /> : 'Sign in'}
           </button>
 
-          <div className="divider text-center" style={{ minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>or</div>
-
-          <div id="google-signin-btn" className="google-signin-container" style={{ minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          </div>
+          {/* Only shown when a Google client id is actually configured. */}
+          {googleEnabled && (
+            <>
+              <div className="divider">or</div>
+              <div id="google-signin-btn" className="google-signin-btn" />
+            </>
+          )}
         </form>
-        <br></br>
-        <div className="demo-box mb-14">
+
+        <div className="demo-box mb-14 mt-18">
           <p className="demo-title">Demo accounts (click to fill)</p>
           <div className="demo-row">
             {DEMO_ACCOUNTS.map((a) => (

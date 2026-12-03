@@ -15,6 +15,7 @@
   padding: 18px 14px;
   z-index: 40;
   transition: transform 0.2s ease;
+  overflow-y: auto; /* nav must stay reachable on short viewports */
 }
 
 .brand {
@@ -228,6 +229,7 @@
 .page-title {
   font-size: 21px;
   font-weight: 700;
+  text-wrap: balance;
 }
 
 .page-sub {
@@ -328,6 +330,7 @@
   margin: 14px auto;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 16px;
   color: var(--text-soft);
   font-size: 13px;
@@ -347,6 +350,13 @@
   font-size: 13.5px;
   color: var(--text-soft);
   margin-top: 18px;
+}
+
+/* Host element Google Identity Services renders its button into. */
+.google-signin-btn {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
 }
 
 .demo-box {
@@ -397,5 +407,25 @@
 
   .topbar {
     padding: 12px 16px;
+  }
+}
+
+@media (max-width: 560px) {
+  .auth-page {
+    padding: 12px;
+    align-items: start; /* stop tall cards from centring off the top edge */
+  }
+
+  .auth-card {
+    padding: 24px 18px;
+    border-radius: var(--radius);
+  }
+
+  .page-title {
+    font-size: 19px;
+  }
+
+  .topbar-date {
+    display: none; /* reclaim topbar width for the title on phones */
   }
 }
