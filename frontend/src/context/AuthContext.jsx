@@ -62,7 +62,7 @@ export function AuthProvider({ children }) {
   const hasRole = (...roles) => Boolean(user && roles.includes(user.role));
 
   return (
-    <AuthContext.Provider value={{ user, login, register, logout, hasRole }}>
+    <AuthContext.Provider value={{ user, login, register, logout, hasRole, googleLogin }}>
       {children}
     </AuthContext.Provider>
   );

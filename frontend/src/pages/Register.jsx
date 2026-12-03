@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { jwtDecode } from 'jwt-decode';
+import { useState, useEffect, useRef } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Icon from '../components/common/Icons';
@@ -24,6 +25,7 @@ export default function Register() {
   const [serverError, setServerError] = useState('');
   const [busy, setBusy] = useState(false);
   const [credentialReceived, setCredentialReceived] = useState(false);
+  const googleButtonRef = useRef(null);
 
   if (user) return <Navigate to="/" replace />;
 
@@ -55,21 +57,40 @@ export default function Register() {
           client_id: clientId,
           callback: (response) => {
             setCredentialReceived(true);
-            // Use the unified Google auth flow for both new and existing users
-            const result = googleLogin(response.credential);
-            if (result) {
-              navigate('/', { replace: true });
+            if (!response.credential) {
+              console.error('Google Sign-Up: No credential received');
+              return;
             }
+
+            const idToken = response.credential;
+            if (!idToken) {
+              console.error('Google Sign-Up: No credential received');
+              return;
+            }
+
+            const payload = jwtDecode(idToken);
+            const accountName = payload.name || 'Google Account';
+
+            googleLogin(idToken)
+              .then((result) => {
+                if (result) {
+                  navigate('/', { replace: true });
+                }
+              })
+              .catch((err) => {
+                console.error('Backend Google authentication failed:', err);
+                setServerError(`Authentication with ${accountName} failed. This usually means your account isn't configured yet.`);
+              });
           },
         });
 
-        const button = document.getElementById('google-signup-btn');
-        if (!button) {
+        const container = googleButtonRef.current;
+        if (!container) {
           console.error('Google Sign-Up: Button container not found');
           return;
         }
 
-        window.google.accounts.id.renderButton(button, {
+        window.google.accounts.id.renderButton(container, {
           theme: 'outline',
           size: 'standard',
           text: 'signup_with',
@@ -124,7 +145,8 @@ export default function Register() {
 
         {/* Google Sign-Up button - always render for GIS initialization */}
         {/* Google Identity Services will replace this empty button with actual UI */}
-        <button id="google-signup-btn" type="button"></button>
+        <div ref={googleButtonRef} style={{display: 'flex', justifyContent: 'center'}}></div>
+        <div className="divider text-center" style={{ minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>or</div>
 
         {(!error || credentialReceived) && (
           <>

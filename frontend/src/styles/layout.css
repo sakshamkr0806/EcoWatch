@@ -324,6 +324,24 @@
   margin: 2px 0 14px;
 }
 
+.divider {
+  margin: 14px auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.divider::before,
+.divider::after {
+  content: '';
+  height: 1px;
+  width: 40px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
 .auth-alt {
   text-align: center;
   font-size: 13.5px;
